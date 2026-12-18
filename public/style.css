@@ -456,3 +456,5 @@ html, body { overscroll-behavior: none; }
 .error:empty { display: none; }
 @media (max-width: 860px) { .tool-group { padding-left: 0; } }
 .waiting-host { margin: 10px 0 2px !important; padding: 12px; border-radius: 12px; background: #faf8ff; color: var(--ink) !important; font-weight: 800 !important; }
+.site-footer .credit a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.site-footer .credit a:hover { text-decoration-color: var(--primary); }
