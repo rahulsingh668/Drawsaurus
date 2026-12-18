@@ -129,14 +129,15 @@ function maskedWord(room) {
   return [...room.word].map((ch, i) => (/[a-zA-Z0-9\u00C0-\u017F]/.test(ch) && !room.revealed.has(i) ? '_' : ch)).join('');
 }
 
-function publicState(room) {
+function publicState(room, forHost = false) {
   return {
     code: room.code,
     isPublic: room.isPublic,
     name: room.name,
     hasPassword: !!room.passwordHash,
     hostId: room.hostId,
-    settings: room.settings,
+    // custom words are the host's secret: everyone else only learns how many there are
+    settings: forHost ? room.settings : { ...room.settings, customWords: [], customWordCount: room.settings.customWords.length },
     state: room.state,
     round: room.round,
     drawerId: room.drawerId,
@@ -151,7 +152,13 @@ function publicState(room) {
   };
 }
 
-function broadcast(room) { io.to(room.code).emit('room', publicState(room)); announceRooms(); }
+function broadcast(room) {
+  const host = getPlayer(room, room.hostId);
+  const hostSock = host?.connected ? host.socketId : null;
+  (hostSock ? io.to(room.code).except(hostSock) : io.to(room.code)).emit('room', publicState(room));
+  if (hostSock) io.to(hostSock).emit('room', publicState(room, true));
+  announceRooms();
+}
 
 // ---------- public room browser (homepage) ----------
 function roomList() {

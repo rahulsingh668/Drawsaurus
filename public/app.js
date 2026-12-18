@@ -392,27 +392,32 @@
   function lobbyHtml() {
     const host = room.hostId === me;
     const s = room.settings;
-    const dis = host ? '' : 'disabled';
     const opt = (vals, cur, fmt = (v) => v) => vals.map((v) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${fmt(v)}</option>`).join('');
     const enough = room.players.length >= 2;
     return `<h3>${room.isPublic ? '🌐' : '🔒'} ${esc(room.name)}</h3>
       <div class="lobby-avatars">${room.players.map((p) => `<span class="avatar" title="${esc(p.name)}" style="--c:${p.avatar.color}">${esc(p.avatar.emoji)}</span>`).join('')}</div>
-      <p>${enough ? `${room.players.length} players ready.` : 'Invite at least one friend to start.'} ${host ? '' : 'Waiting for the host to start…'}</p>
+      <p>${enough ? `${room.players.length} players ready.` : 'Invite at least one friend to start.'}</p>
       <div class="invite"><input readonly value="${esc(inviteUrl())}" aria-label="Invite link" /><button class="btn secondary" data-act="copy">${navigator.share && matchMedia('(pointer: coarse)').matches ? 'Share' : 'Copy link'}</button></div>
-      ${room.hasPassword ? '<p class="pw-note">🔒 Friends will need the room password. Send it to them separately.</p>' : ''}
-      <form class="settings" id="settingsForm">
-        ${host ? `<label class="full">Room name<input name="roomName" maxlength="30" value="${esc(room.name)}" /></label>` : ''}
-        ${host && !room.isPublic ? `<label class="full">New password<input name="password" type="password" maxlength="40" placeholder="Leave empty to keep the current one" autocomplete="new-password" /></label>` : ''}
-        <label>Rounds<select name="rounds" ${dis}>${opt([1, 2, 3, 4, 5, 6, 8, 10], s.rounds)}</select></label>
-        <label>Draw time<select name="drawTime" ${dis}>${opt([30, 45, 60, 80, 100, 120, 150, 180], s.drawTime, (v) => v + 's')}</select></label>
-        <label>Word choices<select name="wordCount" ${dis}>${opt([1, 2, 3, 4, 5], s.wordCount)}</select></label>
-        <label>Hints<select name="hints" ${dis}>${opt([0, 1, 2, 3, 4, 5], s.hints)}</select></label>
-        <label>Difficulty<select name="difficulty" ${dis}>${opt(['mixed', 'easy', 'medium', 'hard'], s.difficulty, (v) => v[0].toUpperCase() + v.slice(1))}</select></label>
-        <label>Max players<select name="maxPlayers" ${dis}>${opt([2, 4, 6, 8, 10, 12, 16], s.maxPlayers)}</select></label>
-        <label class="full">Custom words (comma separated)<textarea name="customWords" ${dis} placeholder="inside joke, office dog, grandma's lasagna">${esc(s.customWords.join(', '))}</textarea></label>
-        <label class="full check"><input type="checkbox" name="customOnly" ${s.customOnly ? 'checked' : ''} ${dis} /> Use only custom words</label>
+      ${room.hasPassword ? `<p class="pw-note">🔒 Friends will need the room password${host ? '. Send it to them separately.' : ' from the host.'}</p>` : ''}
+      ${host ? settingsHtml(s, opt) : `<p class="waiting-host">⏳ Waiting for ${esc(player(room.hostId)?.name ?? 'the host')} to start the game…</p>`}`;
+  }
+
+  // room settings: only the host ever sees these
+  function settingsHtml(s, opt) {
+    const enough = room.players.length >= 2;
+    return `<form class="settings" id="settingsForm">
+        <label class="full">Room name<input name="roomName" maxlength="30" value="${esc(room.name)}" /></label>
+        ${!room.isPublic ? `<label class="full">New password<input name="password" type="password" maxlength="40" placeholder="Leave empty to keep the current one" autocomplete="new-password" /></label>` : ''}
+        <label>Rounds<select name="rounds">${opt([1, 2, 3, 4, 5, 6, 8, 10], s.rounds)}</select></label>
+        <label>Draw time<select name="drawTime">${opt([30, 45, 60, 80, 100, 120, 150, 180], s.drawTime, (v) => v + 's')}</select></label>
+        <label>Word choices<select name="wordCount">${opt([1, 2, 3, 4, 5], s.wordCount)}</select></label>
+        <label>Hints<select name="hints">${opt([0, 1, 2, 3, 4, 5], s.hints)}</select></label>
+        <label>Difficulty<select name="difficulty">${opt(['mixed', 'easy', 'medium', 'hard'], s.difficulty, (v) => v[0].toUpperCase() + v.slice(1))}</select></label>
+        <label>Max players<select name="maxPlayers">${opt([2, 4, 6, 8, 10, 12, 16], s.maxPlayers)}</select></label>
+        <label class="full">Custom words (comma separated)<textarea name="customWords" placeholder="inside joke, office dog, grandma's lasagna">${esc(s.customWords.join(', '))}</textarea></label>
+        <label class="full check"><input type="checkbox" name="customOnly" ${s.customOnly ? 'checked' : ''} /> Use only custom words</label>
       </form>
-      ${host ? `<button class="btn good big" data-act="start" ${enough ? '' : 'disabled'}>${enough ? 'Start game 🚀' : 'Waiting for players…'}</button>` : ''}`;
+      <button class="btn good big" data-act="start" ${enough ? '' : 'disabled'}>${enough ? 'Start game 🚀' : 'Waiting for players…'}</button>`;
   }
 
   function gameOverHtml() {
