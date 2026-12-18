@@ -13,16 +13,18 @@ Open http://localhost:3000, pick an avatar, then **Quick Play**, join a room fro
 or **Create room** (name it, choose Public or Private; private rooms need a password). Open a second browser
 window to play against yourself.
 
-## Deploying
+## Deploying (auto-deploy on Render)
 
-Set `SITE_URL` to your real address so the canonical link, social previews, robots.txt and sitemap point at it:
+`render.yaml` sets this up as a Render web service that redeploys on every push to `main`.
 
-```bash
-SITE_URL=https://your-domain.com PORT=3000 npm start
-```
+1. In Render: **New → Blueprint**, connect this GitHub repo, then click **Apply**.
+2. At your domain registrar (Hostinger → DNS), for `doodledash.online`:
+   - delete any existing `A`/`AAAA` records for `@` and `www` (Hostinger parking)
+   - `A` record, name `@`, value `216.24.57.1`
+   - `CNAME` record, name `www`, value `<your-service>.onrender.com`
+3. In Render → your service → **Settings → Custom Domains**, click **Verify**. HTTPS is issued automatically.
 
-Needs a host that runs a long-lived Node process with WebSockets (e.g. Render, Railway, Fly.io, a VPS).
-Static-only hosts (Netlify/Vercel static, GitHub Pages) won't work for the game server.
+After that, `git push` = live. Note: games are held in memory, so a deploy ends any games in progress.
 
 ## Features
 - Rooms: named rooms, live public-room list on the homepage, password-protected private rooms, quick-play matchmaking, host controls (rename, change password, settings, kick)

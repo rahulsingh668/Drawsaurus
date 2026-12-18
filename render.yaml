@@ -1,0 +1,18 @@
+# Render Blueprint: Render reads this file and redeploys on every push to main.
+services:
+  - type: web
+    name: doodle-dash
+    runtime: node
+    plan: free            # switch to a paid plan in the dashboard to stop it sleeping when idle
+    branch: main
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    domains:
+      - doodledash.online   # Render adds www.doodledash.online automatically
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SITE_URL
+        value: https://doodledash.online
