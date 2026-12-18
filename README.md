@@ -13,18 +13,15 @@ Open http://localhost:3000, pick an avatar, then **Quick Play**, join a room fro
 or **Create room** (name it, choose Public or Private; private rooms need a password). Open a second browser
 window to play against yourself.
 
-## Deploying (auto-deploy on Render)
+## Deploying (Hostinger, auto-deploy from GitHub)
 
-`render.yaml` sets this up as a Render web service that redeploys on every push to `main`.
+The site runs on Hostinger's Node.js hosting, connected to this repo's `main` branch.
+Every push to `main` is installed (`npm install`) and the server restarts with `server.js`.
 
-1. In Render: **New → Blueprint**, connect this GitHub repo, then click **Apply**.
-2. At your domain registrar (Hostinger → DNS), for `doodledash.online`:
-   - delete any existing `A`/`AAAA` records for `@` and `www` (Hostinger parking)
-   - `A` record, name `@`, value `216.24.57.1`
-   - `CNAME` record, name `www`, value `<your-service>.onrender.com`
-3. In Render → your service → **Settings → Custom Domains**, click **Verify**. HTTPS is issued automatically.
-
-After that, `git push` = live. Note: games are held in memory, so a deploy ends any games in progress.
+- Live site: https://doodledash.online
+- Health check: `/healthz` shows the running version and when the server started.
+- `SITE_URL` defaults to `https://doodledash.online` when `NODE_ENV=production`.
+- Games are held in memory, so a deploy ends any games in progress. Push when it's quiet.
 
 ## Features
 - Rooms: named rooms, live public-room list on the homepage, password-protected private rooms, quick-play matchmaking, host controls (rename, change password, settings, kick)

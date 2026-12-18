@@ -18,7 +18,9 @@ const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 
 const app = express();
 app.disable('x-powered-by');
 app.get(['/', '/index.html'], (_req, res) => { res.set('Cache-Control', 'no-cache').type('html').send(indexHtml); });
-app.get('/healthz', (_req, res) => res.send('ok'));
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const startedAt = new Date().toISOString();
+app.get('/healthz', (_req, res) => res.json({ ok: true, version, startedAt }));
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n</urlset>\n`));
