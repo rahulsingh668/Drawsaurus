@@ -13,7 +13,10 @@ import { readFileSync } from 'fs';
 
 // Set SITE_URL to your real domain when you deploy, e.g. SITE_URL=https://doodledash.app
 const SITE_URL = (process.env.SITE_URL || (process.env.NODE_ENV === 'production' ? 'https://doodledash.online' : `http://localhost:${process.env.PORT || 3000}`)).replace(/\/$/, '');
-const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8').replaceAll('{{SITE_URL}}', SITE_URL);
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8')
+  .replaceAll('{{SITE_URL}}', SITE_URL)
+  .replaceAll('{{VERSION}}', version);
 
 const app = express();
 app.disable('x-powered-by');
@@ -23,7 +26,6 @@ app.use((req, res, next) => {
   next();
 });
 app.get(['/', '/index.html'], (_req, res) => { res.set('Cache-Control', 'no-cache').type('html').send(indexHtml); });
-const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const startedAt = new Date().toISOString();
 app.get('/healthz', (_req, res) => res.json({ ok: true, version, startedAt }));
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
