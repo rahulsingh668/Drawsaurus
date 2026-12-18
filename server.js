@@ -51,7 +51,7 @@ function makeCode() {
 }
 
 function normalize(s) {
-  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[-_]/g, ' ')
     .toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 }
 
@@ -100,7 +100,7 @@ function createRoom(isPublic, { name, password } = {}) {
     passwordHash: !isPublic && password ? hashPw(String(password)) : null,
     hostId: null,
     players: [],
-    settings: { rounds: 3, drawTime: 80, wordCount: 3, hints: 2, difficulty: 'mixed', customWords: [], customOnly: false, maxPlayers: 10 },
+    settings: { rounds: 3, drawTime: 80, wordCount: 3, hints: 2, difficulty: 'medium', customWords: [], customOnly: false, maxPlayers: 10 },
     state: 'lobby',
     round: 0,
     order: [],
