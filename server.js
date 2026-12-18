@@ -17,6 +17,11 @@ const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 
 
 const app = express();
 app.disable('x-powered-by');
+// One canonical host: www.* goes to the bare domain, so every player shares one server (rooms live in memory)
+app.use((req, res, next) => {
+  if (req.hostname?.startsWith('www.')) return res.redirect(301, `${req.protocol === 'http' ? 'https' : req.protocol}://${req.hostname.slice(4)}${req.originalUrl}`);
+  next();
+});
 app.get(['/', '/index.html'], (_req, res) => { res.set('Cache-Control', 'no-cache').type('html').send(indexHtml); });
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const startedAt = new Date().toISOString();
