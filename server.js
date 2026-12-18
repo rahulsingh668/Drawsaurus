@@ -1,0 +1,531 @@
+import express from 'express';
+import { createServer } from 'http';
+import { createHash, timingSafeEqual } from 'crypto';
+import { Server } from 'socket.io';
+import { WORDS } from './words.js';
+
+const PORT = process.env.PORT || 3000;
+const CHOOSE_TIME = 15;      // seconds to pick a word
+const REVEAL_TIME = 5;       // seconds the answer is shown between turns
+const RECONNECT_GRACE = 20;  // seconds a disconnected player keeps their seat
+
+import { readFileSync } from 'fs';
+
+// Set SITE_URL to your real domain when you deploy, e.g. SITE_URL=https://doodledash.app
+const SITE_URL = (process.env.SITE_URL || (process.env.NODE_ENV === 'production' ? 'https://doodledash.online' : `http://localhost:${process.env.PORT || 3000}`)).replace(/\/$/, '');
+const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8').replaceAll('{{SITE_URL}}', SITE_URL);
+
+const app = express();
+app.disable('x-powered-by');
+app.get(['/', '/index.html'], (_req, res) => { res.set('Cache-Control', 'no-cache').type('html').send(indexHtml); });
+app.get('/healthz', (_req, res) => res.send('ok'));
+app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
+app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n</urlset>\n`));
+app.use(express.static('public', { index: false }));
+const http = createServer(app);
+const io = new Server(http, { maxHttpBufferSize: 1e6 });
+
+/** @type {Map<string, any>} */
+const rooms = new Map();
+
+// ---------- helpers ----------
+const rand = (n) => Math.floor(Math.random() * n);
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function makeCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code;
+  do { code = Array.from({ length: 5 }, () => chars[rand(chars.length)]).join(''); } while (rooms.has(code));
+  return code;
+}
+
+function normalize(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function levenshtein(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0]; dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j];
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length];
+}
+
+function sanitizeName(n) {
+  const s = String(n || '').replace(/[<>]/g, '').trim().slice(0, 16);
+  return s || `Doodler${rand(900) + 100}`;
+}
+
+function sanitizeAvatar(a) {
+  const emoji = typeof a?.emoji === 'string' ? [...a.emoji].slice(0, 2).join('') : '🦊';
+  const color = /^#[0-9a-f]{6}$/i.test(a?.color) ? a.color : '#7c5cff';
+  return { emoji, color };
+}
+
+// ---------- room lifecycle ----------
+const hashPw = (pw) => createHash('sha256').update('doodle-dash:' + pw).digest();
+function passwordOk(room, pw) {
+  if (!room.passwordHash) return true;
+  return timingSafeEqual(room.passwordHash, hashPw(String(pw ?? '')));
+}
+function sanitizeRoomName(n, fallback) {
+  const s = String(n ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  return s || fallback;
+}
+
+let publicCounter = 0;
+function createRoom(isPublic, { name, password } = {}) {
+  const room = {
+    code: makeCode(),
+    isPublic,
+    name: sanitizeRoomName(name, isPublic ? `Public room #${++publicCounter}` : 'Private room'),
+    passwordHash: !isPublic && password ? hashPw(String(password)) : null,
+    hostId: null,
+    players: [],
+    settings: { rounds: 3, drawTime: 80, wordCount: 3, hints: 2, difficulty: 'mixed', customWords: [], customOnly: false, maxPlayers: 10 },
+    state: 'lobby',
+    round: 0,
+    order: [],
+    drawerId: null,
+    word: null,
+    choices: [],
+    revealed: new Set(),
+    strokes: [],
+    phaseEndsAt: 0,
+    turnStartedAt: 0,
+    guessed: [],
+    turnPoints: {},
+    usedWords: new Set(),
+    timers: [],
+    lastResult: null,
+  };
+  rooms.set(room.code, room);
+  return room;
+}
+
+function clearTimers(room) { room.timers.forEach(clearTimeout); room.timers = []; }
+function later(room, sec, fn) { room.timers.push(setTimeout(fn, sec * 1000)); }
+
+const getPlayer = (room, id) => room.players.find((p) => p.id === id);
+
+function maskedWord(room) {
+  if (!room.word) return '';
+  return [...room.word].map((ch, i) => (/[a-zA-Z0-9\u00C0-\u017F]/.test(ch) && !room.revealed.has(i) ? '_' : ch)).join('');
+}
+
+function publicState(room) {
+  return {
+    code: room.code,
+    isPublic: room.isPublic,
+    name: room.name,
+    hasPassword: !!room.passwordHash,
+    hostId: room.hostId,
+    settings: room.settings,
+    state: room.state,
+    round: room.round,
+    drawerId: room.drawerId,
+    hint: maskedWord(room),
+    phaseEndsAt: room.phaseEndsAt,
+    serverNow: Date.now(),
+    players: room.players.map((p) => ({
+      id: p.id, name: p.name, avatar: p.avatar, score: p.score,
+      guessed: room.guessed.includes(p.id), connected: p.connected,
+    })),
+    lastResult: room.lastResult,
+  };
+}
+
+function broadcast(room) { io.to(room.code).emit('room', publicState(room)); announceRooms(); }
+
+// ---------- public room browser (homepage) ----------
+function roomList() {
+  return [...rooms.values()].filter((r) => r.isPublic).map((r) => {
+    const host = r.players.find((p) => p.id === r.hostId);
+    return {
+      code: r.code, name: r.name, players: r.players.length, maxPlayers: r.settings.maxPlayers,
+      state: r.state, round: r.round, rounds: r.settings.rounds, host: host ? { name: host.name, avatar: host.avatar } : null,
+      avatars: r.players.slice(0, 5).map((p) => p.avatar),
+    };
+  }).sort((a, b) => (b.state === 'lobby') - (a.state === 'lobby') || b.players - a.players);
+}
+let announceTimer = null;
+function announceRooms() {
+  if (announceTimer) return;
+  announceTimer = setTimeout(() => { announceTimer = null; io.to('browser').emit('roomList', roomList()); }, 400);
+}
+function system(room, text, kind = 'system') { io.to(room.code).emit('chat', { kind, text }); }
+function toPlayer(p, ev, data) { if (p?.socketId) io.to(p.socketId).emit(ev, data); }
+
+function pickChoices(room) {
+  const { difficulty, customWords, customOnly, wordCount } = room.settings;
+  let pool = [];
+  if (!customOnly || customWords.length < wordCount) {
+    if (difficulty === 'mixed') pool = [...WORDS.easy, ...WORDS.medium, ...WORDS.hard];
+    else pool = [...WORDS[difficulty]];
+  }
+  pool = [...new Set([...pool, ...customWords])].filter((w) => !room.usedWords.has(w));
+  if (pool.length < wordCount) { room.usedWords.clear(); return pickChoices(room); }
+  if (difficulty === 'mixed' && !customOnly) {
+    // one from each tier when possible, for a real choice
+    const tiers = ['easy', 'medium', 'hard'].map((t) => shuffle(WORDS[t].filter((w) => !room.usedWords.has(w))));
+    const picks = tiers.map((t) => t[0]).filter(Boolean);
+    const custom = shuffle(customWords.filter((w) => !room.usedWords.has(w)));
+    if (custom.length) picks[rand(picks.length)] = custom[0];
+    return picks.slice(0, wordCount);
+  }
+  return shuffle(pool).slice(0, wordCount);
+}
+
+// ---------- game flow ----------
+function startGame(room) {
+  room.players.forEach((p) => (p.score = 0));
+  room.round = 0;
+  room.usedWords.clear();
+  room.lastResult = null;
+  nextRound(room);
+}
+
+function nextRound(room) {
+  room.round += 1;
+  if (room.round > room.settings.rounds) return endGame(room);
+  room.order = room.players.map((p) => p.id);
+  system(room, `Round ${room.round} of ${room.settings.rounds}`, 'round');
+  nextTurn(room);
+}
+
+function nextTurn(room) {
+  clearTimers(room);
+  if (room.players.length < 2) return backToLobby(room, 'Not enough players — waiting for more to join.');
+  // drop players who left
+  room.order = room.order.filter((id) => getPlayer(room, id));
+  if (!room.order.length) return nextRound(room);
+  const drawerId = room.order.shift();
+  room.drawerId = drawerId;
+  room.word = null;
+  room.revealed = new Set();
+  room.strokes = [];
+  room.guessed = [];
+  room.turnPoints = {};
+  room.state = 'choosing';
+  room.choices = pickChoices(room);
+  room.phaseEndsAt = Date.now() + CHOOSE_TIME * 1000;
+  io.to(room.code).emit('redraw', []);
+  broadcast(room);
+  toPlayer(getPlayer(room, drawerId), 'choices', { words: room.choices });
+  later(room, CHOOSE_TIME, () => chooseWord(room, rand(room.choices.length)));
+}
+
+function chooseWord(room, idx) {
+  if (room.state !== 'choosing') return;
+  clearTimers(room);
+  room.word = room.choices[clamp(idx | 0, 0, room.choices.length - 1)];
+  room.usedWords.add(room.word);
+  room.state = 'drawing';
+  room.turnStartedAt = Date.now();
+  const t = room.settings.drawTime;
+  room.phaseEndsAt = Date.now() + t * 1000;
+  const drawer = getPlayer(room, room.drawerId);
+  toPlayer(drawer, 'word', { word: room.word });
+  system(room, `${drawer?.name ?? 'Someone'} is drawing now!`, 'drawing');
+  broadcast(room);
+
+  // schedule hint reveals
+  const letters = [...room.word].map((c, i) => (/[a-zA-Z0-9\u00C0-\u017F]/.test(c) ? i : -1)).filter((i) => i >= 0);
+  const maxReveal = Math.floor(letters.length / 2);
+  const hints = Math.min(room.settings.hints, maxReveal);
+  for (let k = 1; k <= hints; k++) {
+    later(room, (t * k) / (hints + 1), () => {
+      const hidden = letters.filter((i) => !room.revealed.has(i));
+      if (!hidden.length) return;
+      room.revealed.add(hidden[rand(hidden.length)]);
+      io.to(room.code).emit('hint', maskedWord(room));
+    });
+  }
+  later(room, t, () => endTurn(room, 'time'));
+}
+
+function endTurn(room, reason) {
+  if (room.state !== 'drawing' && room.state !== 'choosing') return;
+  clearTimers(room);
+  const guessers = room.players.filter((p) => p.id !== room.drawerId);
+  const drawer = getPlayer(room, room.drawerId);
+  if (drawer && guessers.length && room.guessed.length) {
+    const pts = Math.round(250 * (room.guessed.length / guessers.length)) + 25 * room.guessed.length;
+    drawer.score += pts;
+    room.turnPoints[drawer.id] = pts;
+  }
+  room.lastResult = {
+    word: room.word,
+    reason,
+    drawerId: room.drawerId,
+    points: room.players.map((p) => ({ id: p.id, delta: room.turnPoints[p.id] || 0 })),
+  };
+  room.state = 'reveal';
+  room.phaseEndsAt = Date.now() + REVEAL_TIME * 1000;
+  if (room.word) system(room, `The word was "${room.word}"`, 'reveal');
+  broadcast(room);
+  later(room, REVEAL_TIME, () => (room.order.filter((id) => getPlayer(room, id)).length ? nextTurn(room) : nextRound(room)));
+}
+
+function endGame(room) {
+  clearTimers(room);
+  room.state = 'gameOver';
+  room.guessed = [];
+  room.drawerId = null;
+  room.word = null;
+  room.phaseEndsAt = 0;
+  broadcast(room);
+  if (room.isPublic) later(room, 15, () => backToLobby(room));
+}
+
+function backToLobby(room, msg) {
+  clearTimers(room);
+  room.state = 'lobby';
+  room.drawerId = null;
+  room.word = null;
+  room.strokes = [];
+  room.guessed = [];
+  room.phaseEndsAt = 0;
+  room.round = 0;
+  io.to(room.code).emit('redraw', []);
+  if (msg) system(room, msg);
+  broadcast(room);
+}
+
+function handleGuess(room, player, text) {
+  const guess = normalize(text);
+  const answer = normalize(room.word);
+  if (!guess) return;
+  if (guess === answer) {
+    room.guessed.push(player.id);
+    const remaining = Math.max(0, room.phaseEndsAt - Date.now()) / (room.settings.drawTime * 1000);
+    const orderBonus = Math.max(0, 60 - (room.guessed.length - 1) * 20);
+    const pts = Math.round(80 + 320 * remaining) + orderBonus;
+    player.score += pts;
+    room.turnPoints[player.id] = pts;
+    toPlayer(player, 'correct', { word: room.word, points: pts });
+    system(room, `${player.name} guessed the word!`, 'correct');
+    broadcast(room);
+    const guessers = room.players.filter((p) => p.id !== room.drawerId);
+    if (room.guessed.length >= guessers.length) endTurn(room, 'all');
+    return;
+  }
+  if (answer.length >= 4 && levenshtein(guess, answer) <= (answer.length >= 8 ? 2 : 1)) {
+    // close guesses stay private so they don't hand everyone a hint
+    return toPlayer(player, 'chat', { kind: 'close', text: `"${text}" is close!` });
+  }
+  io.to(room.code).emit('chat', { kind: 'msg', id: player.id, name: player.name, color: player.avatar.color, text });
+}
+
+function removePlayer(room, playerId, reason = 'left') {
+  const idx = room.players.findIndex((p) => p.id === playerId);
+  if (idx < 0) return;
+  const [p] = room.players.splice(idx, 1);
+  clearTimeout(p.disconnectTimer);
+  system(room, `${p.name} ${reason} the room`, 'leave');
+  if (!room.players.length) { clearTimers(room); rooms.delete(room.code); announceRooms(); return; }
+  if (room.hostId === playerId) {
+    room.hostId = room.players[0].id;
+    system(room, `${room.players[0].name} is now the host 👑`);
+  }
+  room.guessed = room.guessed.filter((id) => id !== playerId);
+  if (room.state !== 'lobby' && room.state !== 'gameOver' && room.players.length < 2) {
+    return backToLobby(room, 'Not enough players — back to the lobby.');
+  }
+  if (room.drawerId === playerId && (room.state === 'drawing' || room.state === 'choosing')) {
+    return endTurn(room, 'drawerLeft');
+  }
+  if (room.state === 'drawing') {
+    const guessers = room.players.filter((x) => x.id !== room.drawerId);
+    if (guessers.length && room.guessed.length >= guessers.length) return endTurn(room, 'all');
+  }
+  broadcast(room);
+}
+
+// ---------- sockets ----------
+io.on('connection', (socket) => {
+  let room = null;
+  let player = null;
+  let lastChat = 0;
+  let pwTries = 0;
+
+  socket.on('watchRooms', (on) => { if (on) { socket.join('browser'); socket.emit('roomList', roomList()); } else socket.leave('browser'); });
+
+  socket.on('join', (data, ack) => {
+    if (typeof ack !== 'function') return;
+    const pid = String(data?.pid || '').slice(0, 40) || socket.id;
+    let target = null;
+    if (data?.mode === 'code') {
+      target = rooms.get(String(data.code || '').toUpperCase().trim());
+      if (!target) return ack({ error: 'Room not found — it may have ended. Check the code and try again.' });
+      if (target.passwordHash && !getPlayer(target, pid)) {
+        if (!data.password) return ack({ needPassword: true, name: target.name });
+        if (++pwTries > 10) return ack({ error: 'Too many wrong passwords. Wait a bit and try again.' });
+        if (!passwordOk(target, data.password)) return ack({ needPassword: true, wrong: true, name: target.name });
+      }
+    } else if (data?.mode === 'create') {
+      const isPublic = !!data.isPublic;
+      const pw = String(data.password ?? '');
+      if (!isPublic && pw.length < 3) return ack({ error: 'Private rooms need a password of at least 3 characters.' });
+      target = createRoom(isPublic, { name: data.roomName || `${sanitizeName(data?.name)}'s room`, password: pw.slice(0, 40) });
+    } else {
+      target = [...rooms.values()]
+        .filter((r) => r.isPublic && r.players.length < r.settings.maxPlayers)
+        .sort((a, b) => b.players.length - a.players.length)[0] || createRoom(true);
+    }
+
+    const existing = getPlayer(target, pid);
+    if (existing) {
+      // reconnecting into the same seat
+      clearTimeout(existing.disconnectTimer);
+      existing.socketId = socket.id;
+      existing.connected = true;
+      player = existing;
+    } else {
+      if (target.players.length >= target.settings.maxPlayers) return ack({ error: 'That room is full.' });
+      player = {
+        id: pid, name: sanitizeName(data?.name), avatar: sanitizeAvatar(data?.avatar),
+        score: 0, socketId: socket.id, connected: true, disconnectTimer: null,
+      };
+      target.players.push(player);
+      if (!target.hostId) target.hostId = pid;
+      if (target.state !== 'lobby' && target.state !== 'gameOver') target.order.push(pid);
+      system(target, `${player.name} joined the room`, 'join');
+    }
+    room = target;
+    socket.leave('browser');
+    socket.join(room.code);
+    ack({ ok: true, code: room.code, you: player.id });
+    broadcast(room);
+    socket.emit('redraw', room.strokes);
+    if (room.state === 'choosing' && room.drawerId === player.id) socket.emit('choices', { words: room.choices });
+    if (room.state === 'drawing' && room.drawerId === player.id) socket.emit('word', { word: room.word });
+  });
+
+  const isHost = () => room && player && room.hostId === player.id;
+  const isDrawer = () => room && player && room.state === 'drawing' && room.drawerId === player.id;
+
+  socket.on('settings', (s) => {
+    if (!isHost() || room.state !== 'lobby') return;
+    const cur = room.settings;
+    const custom = Array.isArray(s?.customWords) ? s.customWords : String(s?.customWords ?? '').split(',');
+    room.settings = {
+      ...cur,
+      rounds: clamp(+s.rounds || cur.rounds, 1, 10),
+      drawTime: clamp(+s.drawTime || cur.drawTime, 30, 180),
+      wordCount: clamp(+s.wordCount || cur.wordCount, 1, 5),
+      hints: clamp(Number.isFinite(+s.hints) ? +s.hints : cur.hints, 0, 5),
+      difficulty: ['easy', 'medium', 'hard', 'mixed'].includes(s.difficulty) ? s.difficulty : cur.difficulty,
+      maxPlayers: clamp(+s.maxPlayers || cur.maxPlayers, 2, 16),
+      customWords: custom.map((w) => String(w).trim().slice(0, 30)).filter(Boolean).slice(0, 300),
+      customOnly: !!s.customOnly,
+    };
+    if (typeof s.roomName === 'string') room.name = sanitizeRoomName(s.roomName, room.name);
+    if (!room.isPublic && typeof s.password === 'string' && s.password.length >= 3) room.passwordHash = hashPw(s.password.slice(0, 40));
+    broadcast(room);
+  });
+
+  socket.on('start', () => {
+    if (!isHost() || (room.state !== 'lobby' && room.state !== 'gameOver')) return;
+    if (room.players.length < 2) return socket.emit('chat', { kind: 'system', text: 'You need at least 2 players to start.' });
+    startGame(room);
+  });
+
+  socket.on('toLobby', () => { if (isHost() && room.state === 'gameOver') backToLobby(room); });
+
+  socket.on('choose', (idx) => {
+    if (room && room.state === 'choosing' && room.drawerId === player?.id) chooseWord(room, idx);
+  });
+
+  socket.on('draw', (op) => {
+    if (!isDrawer() || !op || typeof op !== 'object') return;
+    if (op.t === 's') {
+      room.strokes.push({ t: 's', id: op.id, c: op.c, w: op.w, pts: [[op.x, op.y]] });
+    } else if (op.t === 'm') {
+      const s = room.strokes.findLast((x) => x.id === op.id);
+      if (!s || !Array.isArray(op.pts)) return;
+      s.pts.push(...op.pts.slice(0, 200));
+    } else if (op.t === 'f') {
+      room.strokes.push({ t: 'f', id: op.id, c: op.c, x: op.x, y: op.y });
+    } else return;
+    if (room.strokes.length > 5000) return;
+    socket.to(room.code).emit('draw', op);
+  });
+
+  socket.on('undo', () => {
+    if (!isDrawer() || !room.strokes.length) return;
+    room.strokes.pop();
+    io.to(room.code).emit('redraw', room.strokes);
+  });
+
+  socket.on('clear', () => {
+    if (!isDrawer()) return;
+    room.strokes = [];
+    io.to(room.code).emit('redraw', []);
+  });
+
+  socket.on('chat', (text) => {
+    if (!room || !player) return;
+    const now = Date.now();
+    if (now - lastChat < 350) return;
+    lastChat = now;
+    text = String(text || '').replace(/[<>]/g, '').trim().slice(0, 100);
+    if (!text) return;
+    const msg = { kind: 'msg', id: player.id, name: player.name, color: player.avatar.color, text };
+    if (room.state === 'drawing') {
+      const inTheKnow = player.id === room.drawerId || room.guessed.includes(player.id);
+      if (inTheKnow) {
+        // drawer & people who guessed chat privately so they can't leak the answer
+        if (normalize(text).includes(normalize(room.word))) return socket.emit('chat', { kind: 'system', text: "Shh! Don't give away the word 🤫" });
+        const insiders = room.players.filter((p) => p.id === room.drawerId || room.guessed.includes(p.id));
+        insiders.forEach((p) => toPlayer(p, 'chat', { ...msg, kind: 'insider' }));
+        return;
+      }
+      return handleGuess(room, player, text);
+    }
+    io.to(room.code).emit('chat', msg);
+  });
+
+  socket.on('react', (emoji) => {
+    if (!room || !player || !['👍', '👎', '😂', '😍', '🤯', '🔥'].includes(emoji)) return;
+    io.to(room.code).emit('react', { id: player.id, emoji });
+  });
+
+  socket.on('kick', (pid) => {
+    if (!isHost() || pid === player.id) return;
+    const target = getPlayer(room, pid);
+    if (!target) return;
+    toPlayer(target, 'kicked');
+    const s = io.sockets.sockets.get(target.socketId);
+    s?.leave(room.code);
+    removePlayer(room, pid, 'was kicked from');
+  });
+
+  socket.on('leave', () => {
+    if (!room || !player) return;
+    socket.leave(room.code);
+    removePlayer(room, player.id);
+    room = null; player = null;
+  });
+
+  socket.on('disconnect', () => {
+    if (!room || !player || player.socketId !== socket.id) return;
+    const r = room, p = player;
+    p.connected = false;
+    broadcast(r);
+    p.disconnectTimer = setTimeout(() => removePlayer(r, p.id), RECONNECT_GRACE * 1000);
+    // don't stall the game waiting on an absent drawer
+    if (r.drawerId === p.id && r.state === 'choosing') chooseWord(r, 0);
+  });
+});
+
+http.listen(PORT, () => console.log(`Doodle Dash running at http://localhost:${PORT}`));
