@@ -10,13 +10,19 @@ const REVEAL_TIME = 5;       // seconds the answer is shown between turns
 const RECONNECT_GRACE = 20;  // seconds a disconnected player keeps their seat
 
 import { readFileSync } from 'fs';
+import { PAGES } from './pages/content.js';
+import { renderPage, footer } from './pages/layout.js';
 
 // Set SITE_URL to your real domain when you deploy, e.g. SITE_URL=https://doodledash.app
 const SITE_URL = (process.env.SITE_URL || (process.env.NODE_ENV === 'production' ? 'https://doodledash.online' : `http://localhost:${process.env.PORT || 3000}`)).replace(/\/$/, '');
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8')
   .replaceAll('{{SITE_URL}}', SITE_URL)
-  .replaceAll('{{VERSION}}', version);
+  .replaceAll('{{VERSION}}', version)
+  // shared footer (guide links, credit, version) so every page links to every guide
+  .replace(/<footer class="site-footer">[\s\S]*?<\/footer>/, footer(PAGES, version));
+const pageHtml = new Map(PAGES.map((p) => [p.slug, renderPage(p, { SITE_URL, version, pages: PAGES })]));
+const buildDate = new Date().toISOString().slice(0, 10);
 
 const app = express();
 app.disable('x-powered-by');
@@ -30,8 +36,20 @@ const startedAt = new Date().toISOString();
 app.get('/healthz', (_req, res) => res.json({ ok: true, version, startedAt }));
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(
-  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n</urlset>\n`));
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`
+  + `  <url><loc>${SITE_URL}/</loc><lastmod>${buildDate}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>\n`
+  + PAGES.map((p) => `  <url><loc>${SITE_URL}/${p.slug}</loc><lastmod>${buildDate}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n`).join('')
+  + `</urlset>\n`));
+// guide / landing pages: /slug (each page declares its canonical URL)
+app.get('/:slug', (req, res, next) => {
+  const html = pageHtml.get(req.params.slug);
+  if (!html) return next();
+  res.set('Cache-Control', 'public, max-age=300').type('html').send(html);
+});
 app.use(express.static('public', { index: false }));
+app.use((req, res) => res.status(404).type('html').send(
+  `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found | Doodle Dash</title><meta name="robots" content="noindex"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/pages.css"></head>`
+  + `<body class="content-page"><main class="page" style="text-align:center;padding-top:60px"><h1>Page not found 🖍️</h1><p class="lead">That page doesn’t exist, but the game does!</p><p><a class="btn primary big" href="/">▶ Play Doodle Dash</a></p></main></body></html>`));
 const http = createServer(app);
 const io = new Server(http, { maxHttpBufferSize: 1e6 });
 

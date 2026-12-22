@@ -458,3 +458,8 @@ html, body { overscroll-behavior: none; }
 .waiting-host { margin: 10px 0 2px !important; padding: 12px; border-radius: 12px; background: #faf8ff; color: var(--ink) !important; font-weight: 800 !important; }
 .site-footer .credit a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .site-footer .credit a:hover { text-decoration-color: var(--primary); }
+.footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; margin-bottom: 6px; }
+.footer-links a { color: var(--primary); text-decoration: none; font-weight: 800; }
+.footer-links a:hover { text-decoration: underline; }
+.site-footer .legal { font-size: .72rem; font-weight: 600; max-width: 620px; margin: 4px auto 0; opacity: .85; }
+.seo a { color: var(--primary); font-weight: 800; }
