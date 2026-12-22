@@ -10,8 +10,12 @@ const REVEAL_TIME = 5;       // seconds the answer is shown between turns
 const RECONNECT_GRACE = 20;  // seconds a disconnected player keeps their seat
 
 import { readFileSync } from 'fs';
-import { PAGES } from './pages/content.js';
+import { PAGES as GUIDE_PAGES } from './pages/content.js';
+import { INFO_PAGES } from './pages/info.js';
 import { renderPage, footer } from './pages/layout.js';
+import { pageMarkdown, homeMarkdown, llmsTxt } from './pages/markdown.js';
+
+const PAGES = [...GUIDE_PAGES, ...INFO_PAGES];
 
 // Set SITE_URL to your real domain when you deploy, e.g. SITE_URL=https://doodledash.app
 const SITE_URL = (process.env.SITE_URL || (process.env.NODE_ENV === 'production' ? 'https://doodledash.online' : `http://localhost:${process.env.PORT || 3000}`)).replace(/\/$/, '');
@@ -22,6 +26,14 @@ const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 
   // shared footer (guide links, credit, version) so every page links to every guide
   .replace(/<footer class="site-footer">[\s\S]*?<\/footer>/, footer(PAGES, version));
 const pageHtml = new Map(PAGES.map((p) => [p.slug, renderPage(p, { SITE_URL, version, pages: PAGES })]));
+// Markdown twins for AI agents: /slug.md, or Accept: text/markdown on the HTML URL
+const pageMd = new Map(PAGES.map((p) => [p.slug, pageMarkdown(p, SITE_URL)]));
+const indexMd = homeMarkdown(SITE_URL, PAGES);
+const llms = llmsTxt(SITE_URL, PAGES);
+const wantsMarkdown = (req) => req.accepts(['text/html', 'text/markdown']) === 'text/markdown';
+const sendMd = (res, md) => res.set('Cache-Control', 'public, max-age=300').type('text/markdown; charset=utf-8').send(md);
+// RFC 8288 Link header: tells agents where the llms.txt and the Markdown version are
+const linkHeader = (mdPath) => `<${SITE_URL}/llms.txt>; rel="describedby"; type="text/plain", <${SITE_URL}${mdPath}>; rel="alternate"; type="text/markdown"`;
 const buildDate = new Date().toISOString().slice(0, 10);
 
 const app = express();
@@ -31,19 +43,33 @@ app.use((req, res, next) => {
   if (req.hostname?.startsWith('www.')) return res.redirect(301, `${req.protocol === 'http' ? 'https' : req.protocol}://${req.hostname.slice(4)}${req.originalUrl}`);
   next();
 });
-app.get(['/', '/index.html'], (_req, res) => { res.set('Cache-Control', 'no-cache').type('html').send(indexHtml); });
+app.get(['/', '/index.html'], (req, res) => {
+  res.set({ Vary: 'Accept', Link: linkHeader('/index.md') });
+  if (wantsMarkdown(req)) return sendMd(res, indexMd);
+  res.set('Cache-Control', 'no-cache').type('html').send(indexHtml);
+});
+app.get('/index.md', (_req, res) => sendMd(res, indexMd));
+app.get('/llms.txt', (_req, res) => res.set('Cache-Control', 'public, max-age=300').type('text/plain; charset=utf-8').send(llms));
 const startedAt = new Date().toISOString();
 app.get('/healthz', (_req, res) => res.json({ ok: true, version, startedAt }));
-app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
+// Content signals (contentsignals.org): search and AI answers allowed, AI training not allowed
+app.get('/robots.txt', (_req, res) => res.type('text/plain').send(
+  `# Content-Signal: search=yes allows search indexing; ai-input=yes allows use in AI answers;\n`
+  + `# ai-train=no means this content may not be used to train AI models.\n`
+  + `User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=no\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`
   + `  <url><loc>${SITE_URL}/</loc><lastmod>${buildDate}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>\n`
-  + PAGES.map((p) => `  <url><loc>${SITE_URL}/${p.slug}</loc><lastmod>${buildDate}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n`).join('')
+  + PAGES.map((p) => `  <url><loc>${SITE_URL}/${p.slug}</loc><lastmod>${buildDate}</lastmod><changefreq>monthly</changefreq><priority>${p.info ? '0.3' : '0.8'}</priority></url>\n`).join('')
   + `</urlset>\n`));
 // guide / landing pages: /slug (each page declares its canonical URL)
 app.get('/:slug', (req, res, next) => {
+  const md = /\.md$/.test(req.params.slug) && pageMd.get(req.params.slug.slice(0, -3));
+  if (md) return sendMd(res, md);
   const html = pageHtml.get(req.params.slug);
   if (!html) return next();
+  res.set({ Vary: 'Accept', Link: linkHeader(`/${req.params.slug}.md`) });
+  if (wantsMarkdown(req)) return sendMd(res, pageMd.get(req.params.slug));
   res.set('Cache-Control', 'public, max-age=300').type('html').send(html);
 });
 app.use(express.static('public', { index: false }));

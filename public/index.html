@@ -6,6 +6,7 @@
   <title>Doodle Dash: Free Online Draw &amp; Guess Game | Play with Friends on Your Phone</title>
   <meta name="description" content="Free multiplayer drawing and guessing game. Draw, guess and laugh with friends on your phone or computer. No download or sign-up. Create private rooms with passwords or join public rooms." />
   <link rel="canonical" href="{{SITE_URL}}/" />
+  <link rel="alternate" type="text/markdown" href="{{SITE_URL}}/index.md" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="theme-color" content="#6d4aff" />
   <meta name="application-name" content="Doodle Dash" />
@@ -35,7 +36,26 @@
     "@context": "https://schema.org",
     "@graph": [
       {
+        "@type": "Organization",
+        "@id": "{{SITE_URL}}/#org",
+        "name": "Tronologic",
+        "url": "https://tronologic.com",
+        "email": "contact@doodledash.online",
+        "logo": "{{SITE_URL}}/icon-512.png",
+        "contactPoint": [{ "@type": "ContactPoint", "contactType": "customer support", "email": "contact@doodledash.online", "availableLanguage": ["English"], "url": "{{SITE_URL}}/contact" }]
+      },
+      {
+        "@type": "WebSite",
+        "@id": "{{SITE_URL}}/#website",
+        "name": "Doodle Dash",
+        "url": "{{SITE_URL}}/",
+        "inLanguage": "en",
+        "publisher": { "@id": "{{SITE_URL}}/#org" }
+      },
+      {
         "@type": ["VideoGame", "WebApplication"],
+        "publisher": { "@id": "{{SITE_URL}}/#org" },
+        "author": { "@id": "{{SITE_URL}}/#org" },
         "name": "Doodle Dash",
         "url": "{{SITE_URL}}/",
         "image": "{{SITE_URL}}/og-image.png",

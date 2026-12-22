@@ -1,5 +1,7 @@
 // Server-rendered content pages (SEO landing pages). Plain HTML, no client JS needed to read them.
 
+import { CONTACT_EMAIL, ORG } from './info.js';
+
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /**
@@ -14,6 +16,7 @@ export function renderPage(page, { SITE_URL, version, pages }) {
   const jsonLd = {
     '@context': 'https://schema.org',
     '@graph': [
+      orgNode(SITE_URL),
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
@@ -36,6 +39,7 @@ export function renderPage(page, { SITE_URL, version, pages }) {
   <title>${esc(page.title)}</title>
   <meta name="description" content="${esc(page.description)}" />
   <link rel="canonical" href="${url}" />
+  <link rel="alternate" type="text/markdown" href="${url}.md" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="theme-color" content="#6d4aff" />
   <link rel="manifest" href="/manifest.webmanifest" />
@@ -64,20 +68,20 @@ export function renderPage(page, { SITE_URL, version, pages }) {
     <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> <span aria-hidden="true">›</span> <span>${esc(page.nav)}</span></nav>
     <h1>${page.h1}</h1>
     <p class="lead">${page.lead}</p>
-    <div class="cta-row">
+    ${page.plain ? '' : `<div class="cta-row">
       <a class="btn primary big" href="/">▶ Play Doodle Dash now</a>
       <span class="cta-note">Free · no sign-up · works on any phone</span>
-    </div>
+    </div>`}
 
     ${page.body}
 
     ${faq.length ? `<section class="faq"><h2>Frequently asked questions</h2>${faq.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${a}</p></details>`).join('')}</section>` : ''}
 
-    <section class="final-cta">
+    ${page.plain ? '' : `<section class="final-cta">
       <h2>Ready to draw?</h2>
       <p>Start a room in seconds and send the link to your friends.</p>
       <a class="btn good big" href="/">Start a free game</a>
-    </section>
+    </section>`}
 
     ${related.length ? `<section class="related"><h2>More from Doodle Dash</h2><ul>${related.map((r) => `<li><a href="/${r.slug}"><strong>${esc(r.nav)}</strong><span>${esc(r.blurb)}</span></a></li>`).join('')}</ul></section>` : ''}
   </main>
@@ -87,9 +91,25 @@ export function renderPage(page, { SITE_URL, version, pages }) {
 </html>`;
 }
 
+// Organization node shared by every page (agents use it to confirm who runs the site).
+export function orgNode(SITE_URL) {
+  return {
+    '@type': 'Organization',
+    '@id': `${SITE_URL}/#org`,
+    name: ORG.name,
+    url: ORG.url,
+    email: CONTACT_EMAIL,
+    logo: `${SITE_URL}/icon-512.png`,
+    contactPoint: [{ '@type': 'ContactPoint', contactType: 'customer support', email: CONTACT_EMAIL, availableLanguage: ['English'], url: `${SITE_URL}/contact` }],
+  };
+}
+
 export function footer(pages, version) {
+  const guides = pages.filter((p) => !p.info);
+  const info = pages.filter((p) => p.info);
   return `<footer class="site-footer">
-    <nav class="footer-links" aria-label="Guides">${pages.map((p) => `<a href="/${p.slug}">${esc(p.nav)}</a>`).join('')}</nav>
+    <nav class="footer-links" aria-label="Guides">${guides.map((p) => `<a href="/${p.slug}">${esc(p.nav)}</a>`).join('')}</nav>
+    <nav class="footer-links info" aria-label="About and legal">${info.map((p) => `<a href="/${p.slug}">${esc(p.nav)}</a>`).join('')}<a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></nav>
     <p>© <span id="year">${new Date().getFullYear()}</span> Doodle Dash · Free online drawing &amp; guessing game</p>
     <p class="credit">Made with ♥ by <a href="https://tronologic.com" target="_blank" rel="noopener"><strong>Tronologic</strong></a> <span class="version" title="App version">v${esc(version)}</span></p>
     <p class="legal">Pictionary is a trademark of Mattel. Drawsaurus, Skribbl.io and other names belong to their owners. Doodle Dash is an independent game and is not affiliated with them.</p>

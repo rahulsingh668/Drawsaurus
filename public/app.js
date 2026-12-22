@@ -184,7 +184,8 @@
     if (b) return join('code', { code: b.dataset.join });
     if (e.target.closest('[data-act=newPublic]')) { if (createForm.classList.contains('hidden')) $('#createToggle').click(); }
   });
-  socket.on('roomList', renderRoomList);
+  let latestRooms = [];
+  socket.on('roomList', (list) => { latestRooms = list; renderRoomList(list); });
   const watchRooms = () => { if (!room) socket.emit('watchRooms', true); };
   $('#year').textContent = new Date().getFullYear();
 
@@ -678,4 +679,39 @@
     }
     if (parts.length) requestAnimationFrame(animConfetti); else cctx.clearRect(0, 0, cf.width, cf.height);
   }
+
+  // ---------- WebMCP: read-only tools for in-browser AI agents (only where supported) ----------
+  try {
+    const mc = navigator.modelContext;
+    if (mc && typeof mc.registerTool === 'function') {
+      const text = (t) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t, null, 2) }] });
+      mc.registerTool({
+        name: 'list_public_rooms',
+        description: 'List the public Doodle Dash rooms that are open right now, with player counts, status and a join link for each.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true },
+        execute: async () => text(latestRooms.map((r) => ({
+          name: r.name, players: `${r.players}/${r.maxPlayers}`,
+          status: r.state === 'lobby' ? 'waiting in lobby' : r.state === 'gameOver' ? 'finished' : `round ${r.round} of ${r.rounds}`,
+          joinUrl: `${location.origin}/#${r.code}`, full: r.players >= r.maxPlayers,
+        }))),
+      });
+      mc.registerTool({
+        name: 'get_game_info',
+        description: 'How to play Doodle Dash (a free multiplayer draw-and-guess game), its rules, room options and useful links.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true },
+        execute: async () => text({
+          game: 'Doodle Dash: free multiplayer draw-and-guess game, phone-first, no account needed',
+          howToPlay: [
+            'Pick a nickname and avatar.',
+            'Quick Play joins a public room; Create room makes a named public room or a password-protected private room.',
+            'On your turn, choose a word and draw it (no letters or numbers). Others type guesses; faster guesses score more.',
+          ],
+          players: '2 to 16 per room',
+          links: { play: `${location.origin}/`, guide: `${location.origin}/llms.txt`, words: `${location.origin}/pictionary-words`, contact: `${location.origin}/contact` },
+        }),
+      });
+    }
+  } catch { /* WebMCP is experimental; never let it break the game */ }
 })();

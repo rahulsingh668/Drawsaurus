@@ -463,3 +463,4 @@ html, body { overscroll-behavior: none; }
 .footer-links a:hover { text-decoration: underline; }
 .site-footer .legal { font-size: .72rem; font-weight: 600; max-width: 620px; margin: 4px auto 0; opacity: .85; }
 .seo a { color: var(--primary); font-weight: 800; }
+.footer-links.info a { color: var(--muted); font-weight: 700; }
