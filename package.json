@@ -13,5 +13,8 @@
   "engines": {
     "node": ">=20"
   },
-  "description": "Doodle Dash: free multiplayer draw & guess game for phones"
+  "description": "Doodle Dash: free multiplayer draw & guess game for phones",
+  "overrides": {
+    "ws": "^8.23.4"
+  }
 }
