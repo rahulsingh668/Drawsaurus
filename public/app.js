@@ -9,8 +9,9 @@
     get: (k, d) => { try { return JSON.parse(localStorage.getItem('dd:' + k)) ?? d; } catch { return d; } },
     set: (k, v) => { try { localStorage.setItem('dd:' + k, JSON.stringify(v)); } catch {} },
   };
+  // private: proves this tab owns its seat when it reconnects. The id other players see is `me`, from the server.
   let pid = sessionStorage.getItem('dd:pid');
-  if (!pid) { pid = crypto.randomUUID?.() || String(Math.random()).slice(2); sessionStorage.setItem('dd:pid', pid); }
+  if (!pid) { pid = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); sessionStorage.setItem('dd:pid', pid); }
 
   const EMOJIS = ['🦊', '🐼', '🐸', '🐙', '🦄', '🐯', '🐨', '🐵', '🦖', '🐧', '🦉', '🐝', '🐳', '🦁', '🐰', '👾'];
   const AV_COLORS = ['#6d4aff', '#ff7a59', '#1fbf75', '#f0a400', '#ff4f8b', '#20a4f3', '#8a5a44', '#2d2a4a'];
@@ -80,7 +81,7 @@
   const socket = io({ autoConnect: true });
   let joined = null;         // last join request, replayed on reconnect
   let room = null;
-  let me = pid;
+  let me = null;
   let myWord = null;         // known when drawing or after guessing correctly
   let clockOffset = 0;
   let prevState = null;

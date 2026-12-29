@@ -1,6 +1,6 @@
 import express from 'express';
 import { createServer } from 'http';
-import { createHash, timingSafeEqual, randomBytes, randomInt } from 'crypto';
+import { createHash, timingSafeEqual, randomBytes, randomInt, randomUUID } from 'crypto';
 import { Server } from 'socket.io';
 import { WORDS } from './words.js';
 
@@ -173,7 +173,9 @@ function createRoom(isPublic, { name, password } = {}) {
 function clearTimers(room) { room.timers.forEach(clearTimeout); room.timers = []; }
 function later(room, sec, fn) { room.timers.push(setTimeout(fn, sec * 1000)); }
 
+// player.id is public: the whole room sees it. player.secret is what proves a seat is yours, so it must never be emitted.
 const getPlayer = (room, id) => room.players.find((p) => p.id === id);
+const getPlayerBySecret = (room, secret) => room.players.find((p) => p.secret === secret);
 
 function maskedWord(room) {
   if (!room.word) return '';
@@ -455,12 +457,12 @@ io.on('connection', (socket) => {
 
   socket.on('join', (data, ack) => {
     if (typeof ack !== 'function') return;
-    const pid = String(data?.pid || '').slice(0, 40) || socket.id;
+    const secret = String(data?.pid || '').slice(0, 40) || randomUUID();
     let target = null;
     if (data?.mode === 'code') {
       target = rooms.get(String(data.code || '').toUpperCase().trim());
       if (!target) return ack({ error: 'Room not found — it may have ended. Check the code and try again.' });
-      if (target.passwordHash && !getPlayer(target, pid)) {
+      if (target.passwordHash && !getPlayerBySecret(target, secret)) {
         if (!data.password) return ack({ needPassword: true, name: target.name });
         if (++pwTries > 10) return ack({ error: 'Too many wrong passwords. Wait a bit and try again.' });
         if (!passwordOk(target, data.password)) return ack({ needPassword: true, wrong: true, name: target.name });
@@ -476,7 +478,7 @@ io.on('connection', (socket) => {
         .sort((a, b) => b.players.length - a.players.length)[0] || createRoom(true);
     }
 
-    const existing = getPlayer(target, pid);
+    const existing = getPlayerBySecret(target, secret);
     if (existing) {
       // reconnecting into the same seat
       clearTimeout(existing.disconnectTimer);
@@ -486,12 +488,12 @@ io.on('connection', (socket) => {
     } else {
       if (target.players.length >= target.settings.maxPlayers) return ack({ error: 'That room is full.' });
       player = {
-        id: pid, name: sanitizeName(data?.name), avatar: sanitizeAvatar(data?.avatar),
+        id: randomUUID(), secret, name: sanitizeName(data?.name), avatar: sanitizeAvatar(data?.avatar),
         score: 0, socketId: socket.id, connected: true, disconnectTimer: null,
       };
       target.players.push(player);
-      if (!target.hostId) target.hostId = pid;
-      if (target.state !== 'lobby' && target.state !== 'gameOver') target.order.push(pid);
+      if (!target.hostId) target.hostId = player.id;
+      if (target.state !== 'lobby' && target.state !== 'gameOver') target.order.push(player.id);
       system(target, `${player.name} joined the room`, 'join');
     }
     room = target;
@@ -630,14 +632,14 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('react', { id: player.id, emoji });
   });
 
-  socket.on('kick', (pid) => {
-    if (!isHost() || pid === player.id) return;
-    const target = getPlayer(room, pid);
+  socket.on('kick', (id) => {
+    if (!isHost() || id === player.id) return;
+    const target = getPlayer(room, id);
     if (!target) return;
     toPlayer(target, 'kicked');
     const s = io.sockets.sockets.get(target.socketId);
     s?.leave(room.code);
-    removePlayer(room, pid, 'was kicked from');
+    removePlayer(room, id, 'was kicked from');
   });
 
   socket.on('leave', () => {
