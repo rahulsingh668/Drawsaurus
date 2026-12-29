@@ -209,6 +209,7 @@
   function leaveToLanding(msg) {
     wakeLock?.release().catch(() => {}); wakeLock = null;
     room = null; joined = null; myWord = null; prevState = null;
+    tvDialog.close();
     history.replaceState(null, '', location.pathname);
     $('#game').classList.add('hidden');
     $('#landing').classList.remove('hidden');
@@ -328,7 +329,7 @@
         <span class="badges">${badges}${kick}</span>
         ${delta ? `<span class="delta">+${delta}</span>` : ''}
       </li>`;
-    }).join('');
+    }).join('') + `<li class="tv-item"><button data-tv class="${room.tvs ? 'on' : ''}">📺 ${room.tvs ? 'TV on' : 'Show on TV'}</button></li>`;
     // sounds for joins/leaves
     if (prev && prev.code === room.code) {
       if (room.players.length > prev.players.length) sfx.join();
@@ -338,6 +339,7 @@
     }
   }
   $('#playerList').addEventListener('click', (e) => {
+    if (e.target.closest('[data-tv]')) return openTv();
     const b = e.target.closest('[data-kick]');
     if (b && confirm('Remove this player from the room?')) socket.emit('kick', b.dataset.kick);
   });
@@ -355,7 +357,7 @@
     let html = '';
     overlay.classList.remove('see-through');
     if (s === 'lobby') {
-      key += '|' + JSON.stringify(room.settings) + room.hostId + room.players.length + room.name + room.hasPassword;
+      key += '|' + JSON.stringify(room.settings) + room.hostId + room.players.length + room.name + room.hasPassword + room.tvs;
       html = lobbyHtml();
     } else if (s === 'choosing') {
       if (room.drawerId === me && choiceWords) {
@@ -400,6 +402,7 @@
       <p>${enough ? `${room.players.length} players ready.` : 'Invite at least one friend to start.'}</p>
       <div class="invite"><input readonly value="${esc(inviteUrl())}" aria-label="Invite link" /><button class="btn secondary" data-act="copy">${navigator.share && matchMedia('(pointer: coarse)').matches ? 'Share' : 'Copy link'}</button></div>
       ${room.hasPassword ? `<p class="pw-note">🔒 Friends will need the room password${host ? '. Send it to them separately.' : ' from the host.'}</p>` : ''}
+      <button class="btn secondary tv-btn" data-act="tv">📺 ${room.tvs ? 'TV connected' : 'Show on TV'}</button>
       ${host ? settingsHtml(s, opt) : `<p class="waiting-host">⏳ Waiting for ${esc(player(room.hostId)?.name ?? 'the host')} to start the game…</p>`}`;
   }
 
@@ -439,6 +442,7 @@
     if (ch) { socket.emit('choose', +ch.dataset.choice); choiceWords = null; sfx.pop(); return; }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'copy') copyInvite();
+    if (act === 'tv') openTv();
     if (act === 'start') socket.emit('start');
     if (act === 'lobby') socket.emit('toLobby');
   });
@@ -452,6 +456,24 @@
     }
     socket.emit('settings', { ...Object.fromEntries(fd), customOnly: fd.has('customOnly') });
   });
+
+  // ---------- show on TV ----------
+  const tvDialog = $('#tvDialog'), tvForm = $('#tvForm'), tvError = $('#tvError');
+  $('#tvUrl').textContent = `${location.host}/tv`;
+  function openTv() {
+    tvForm.reset(); tvError.textContent = '';
+    $('#tvOff').classList.toggle('hidden', !(room.tvs && room.hostId === me));
+    tvDialog.showModal();
+  }
+  tvForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    socket.emit('linkTv', $('#tvCode').value, (res) => {
+      if (res.error) { tvError.textContent = res.error; return; }
+      tvDialog.close(); toast('TV connected 📺');
+    });
+  });
+  $('#tvClose').addEventListener('click', () => tvDialog.close());
+  $('#tvOff').addEventListener('click', () => { socket.emit('unlinkTvs'); tvDialog.close(); toast('TV disconnected'); });
 
   // ---------- chat ----------
   const chatLog = $('#chatLog');
@@ -495,8 +517,7 @@
 
   // ---------- drawing ----------
   const board = $('#board');
-  const ctx = board.getContext('2d', { willReadFrequently: true });
-  const W = board.width, H = board.height;
+  const { clearBoard, drawSegment, floodFill, renderStroke } = createBoard(board);
   const COLORS = ['#000000', '#4a4a4a', '#9b9b9b', '#ffffff', '#e53935', '#ff7a59', '#ffb300', '#ffe14d', '#8bc34a', '#1fbf75', '#00897b',
     '#20a4f3', '#1e40af', '#6d4aff', '#a855f7', '#ff4f8b', '#f8b4c8', '#8a5a44', '#c69c6d', '#ffe0bd', '#2d2a4a'];
   const SIZES = [3, 7, 14, 26, 44];
@@ -506,61 +527,6 @@
   let pending = [];       // points waiting to be sent
   let remote = new Map(); // live strokes from the drawer
 
-  function clearBoard() { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); }
-  clearBoard();
-
-  function drawSegment(c, w, pts, from = 0) {
-    if (!pts.length) return;
-    ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    if (pts.length === 1) {
-      const [x, y] = pts[0];
-      ctx.beginPath(); ctx.arc(x * W, y * H, w / 2, 0, Math.PI * 2); ctx.fill();
-      return;
-    }
-    ctx.beginPath();
-    const start = Math.max(0, from - 1);
-    ctx.moveTo(pts[start][0] * W, pts[start][1] * H);
-    for (let i = start + 1; i < pts.length; i++) {
-      // midpoint smoothing for nicer curves
-      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
-      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-      ctx.quadraticCurveTo(x0 * W, y0 * H, mx * W, my * H);
-      if (i === pts.length - 1) ctx.lineTo(x1 * W, y1 * H);
-    }
-    ctx.stroke();
-  }
-
-  function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-  function floodFill(nx, ny, hex) {
-    const x0 = Math.floor(nx * W), y0 = Math.floor(ny * H);
-    if (x0 < 0 || y0 < 0 || x0 >= W || y0 >= H) return;
-    const img = ctx.getImageData(0, 0, W, H), d = img.data;
-    const [fr, fg, fb] = hexToRgb(hex);
-    const i0 = (y0 * W + x0) * 4;
-    const [sr, sg, sb] = [d[i0], d[i0 + 1], d[i0 + 2]];
-    if (Math.abs(sr - fr) + Math.abs(sg - fg) + Math.abs(sb - fb) < 10) return;
-    const tol = 90;
-    const match = (i) => Math.abs(d[i] - sr) + Math.abs(d[i + 1] - sg) + Math.abs(d[i + 2] - sb) <= tol;
-    const seen = new Uint8Array(W * H);
-    const stack = [x0, y0];
-    while (stack.length) {
-      const y = stack.pop(), x = stack.pop();
-      let lx = x;
-      while (lx >= 0 && !seen[y * W + lx] && match((y * W + lx) * 4)) lx--;
-      lx++;
-      let rx = x;
-      while (rx < W && !seen[y * W + rx] && match((y * W + rx) * 4)) rx++;
-      for (let i = lx; i < rx; i++) {
-        const p = y * W + i; seen[p] = 1;
-        const j = p * 4; d[j] = fr; d[j + 1] = fg; d[j + 2] = fb; d[j + 3] = 255;
-        if (y > 0 && !seen[p - W] && match(j - W * 4)) stack.push(i, y - 1);
-        if (y < H - 1 && !seen[p + W] && match(j + W * 4)) stack.push(i, y + 1);
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-  }
-
-  function renderStroke(s) { if (s.t === 'f') floodFill(s.x, s.y, s.c); else drawSegment(s.c, s.w, s.pts); }
   function redrawAll(list) { strokes = list.map((s) => ({ ...s, pts: s.pts ? [...s.pts] : undefined })); clearBoard(); strokes.forEach(renderStroke); }
 
   socket.on('redraw', (list) => { remote.clear(); current = null; redrawAll(list); });

@@ -1,0 +1,86 @@
+/* TV view. Everything is laid out on a 1920x1080 stage that tv.js scales to fit.
+   TV browsers can be years old: no flex gap, inset, aspect-ratio, min()/clamp(). */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: #f6f3ff; }
+body { font-family: Nunito, system-ui, sans-serif; color: #1e1b3a; }
+ul, ol { list-style: none; margin: 0; padding: 0; }
+.hidden { display: none !important; }
+#stage { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; margin: -540px 0 0 -960px; }
+.brand { font: 700 48px Fredoka, sans-serif; color: #6d4aff; }
+.brand span { color: #ff7a59; }
+
+/* pairing */
+.pair { height: 100%; padding: 80px 140px; text-align: center; }
+.pair .brand { font-size: 64px; }
+.pair h1 { font: 700 76px Fredoka, sans-serif; margin: 30px 0 40px; }
+.pair ol { counter-reset: n; display: inline-block; text-align: left; font-size: 42px; font-weight: 700; }
+.pair li { counter-increment: n; margin: 18px 0; }
+.pair li::before { content: counter(n); display: inline-block; width: 62px; height: 62px; line-height: 62px; margin-right: 24px; border-radius: 50%; text-align: center; background: #6d4aff; color: #fff; font-family: Fredoka, sans-serif; }
+.pair li b { color: #6d4aff; }
+.pair-code { font: 700 200px/1.1 Fredoka, sans-serif; letter-spacing: 14px; margin: 24px 0 0; }
+.pair-note { font-size: 34px; font-weight: 700; color: #69658a; margin: 10px 0 0; }
+
+/* watching */
+.watch { position: relative; height: 100%; }
+.watch header { position: absolute; left: 50px; right: 50px; top: 30px; height: 120px; display: flex; align-items: center; }
+#round { margin-left: 30px; padding: 10px 26px; border-radius: 40px; background: #e9e3ff; color: #4f30d6; font-size: 30px; font-weight: 800; white-space: nowrap; }
+.word { flex: 1; min-width: 0; text-align: center; padding: 0 30px; }
+.label { font-size: 28px; font-weight: 800; color: #69658a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hint { font: 700 58px/1.15 Fredoka, sans-serif; white-space: pre; }
+.hint.masked { letter-spacing: 12px; }
+.hint.long { font-size: 42px; }
+.hint sup { font-size: 26px; letter-spacing: 0; color: #69658a; }
+.timer { width: 110px; height: 110px; line-height: 94px; text-align: center; border-radius: 50%; border: 8px solid #6d4aff; background: #fff; font: 700 48px/94px Fredoka, sans-serif; }
+.timer.low { border-color: #e53935; color: #e53935; }
+
+.board-wrap { position: absolute; left: 50px; top: 170px; width: 1147px; height: 860px; border-radius: 28px; overflow: hidden; background: #fff; box-shadow: 0 8px 30px rgba(30, 27, 58, .12); }
+#board { display: block; width: 1147px; height: 860px; }
+.panel { position: absolute; left: 0; top: 0; width: 100%; height: 100%; padding: 40px; background: rgba(246, 243, 255, .96); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.panel.low { top: auto; bottom: 0; height: auto; padding: 26px 40px 30px; }
+.panel h2 { font: 700 68px/1.15 Fredoka, sans-serif; margin: 0 0 14px; overflow-wrap: break-word; max-width: 100%; }
+.panel.low h2 { font-size: 60px; color: #6d4aff; margin: 0; }
+.panel p { font-size: 36px; font-weight: 700; color: #69658a; margin: 8px 0; }
+.panel .big-code { font: 700 150px/1.1 Fredoka, sans-serif; letter-spacing: 14px; color: #6d4aff; margin: 6px 0 16px; }
+.avatar { display: inline-block; flex: none; width: 50px; height: 50px; line-height: 50px; border-radius: 50%; text-align: center; font-size: 28px; }
+.avatar.xl { width: 190px; height: 190px; line-height: 190px; font-size: 104px; margin-bottom: 24px; }
+.crowd .avatar { width: 84px; height: 84px; line-height: 84px; font-size: 46px; margin: 6px; }
+
+.podium { display: flex; align-items: flex-end; margin-top: 20px; }
+.podium > div { width: 280px; margin: 0 12px; }
+.podium .avatar { width: 110px; height: 110px; line-height: 110px; font-size: 60px; }
+.podium strong { display: block; font-size: 36px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.podium small { display: block; font-size: 28px; font-weight: 700; color: #69658a; }
+.podium i { display: block; margin-top: 12px; border-radius: 20px 20px 0 0; font: 700 70px/1 Fredoka, sans-serif; color: #fff; padding-top: 20px; }
+.podium .p1 i { height: 260px; background: #f0a400; }
+.podium .p2 i { height: 180px; background: #8f8ab0; }
+.podium .p3 i { height: 120px; background: #c0764a; }
+
+.watch aside { position: absolute; left: 1227px; right: 50px; top: 170px; height: 860px; display: flex; flex-direction: column; }
+.players { flex: none; display: flex; flex-wrap: wrap; margin: 0 -6px 14px; }
+.players li { width: calc(50% - 12px); margin: 0 6px 10px; padding: 8px 12px; height: 66px; display: flex; align-items: center; border-radius: 18px; background: #fff; border: 3px solid transparent; }
+.players.few li { width: calc(100% - 12px); }
+.players li.drawing { border-color: #6d4aff; }
+.players li.guessed { background: #d9f5e6; }
+.players li.away { opacity: .5; }
+.players .name { flex: 1; min-width: 0; margin: 0 10px; font-size: 27px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.players .pts { font-size: 26px; font-weight: 800; color: #4f30d6; }
+.players.many li { height: 52px; padding: 2px 10px; margin-bottom: 8px; }
+.players.many .avatar { width: 38px; height: 38px; line-height: 38px; font-size: 22px; }
+.players.many .name { font-size: 23px; }
+.players.many .pts { font-size: 22px; }
+
+.chat { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 18px 22px; border-radius: 28px; background: #fff; }
+.chat li { flex: none; font-size: 32px; line-height: 1.3; font-weight: 700; padding: 5px 0; overflow-wrap: break-word; word-wrap: break-word; }
+.chat li b { font-weight: 800; margin-right: 12px; }
+.chat li.system, .chat li.join, .chat li.leave, .chat li.round, .chat li.drawing { color: #69658a; font-size: 27px; }
+.chat li.correct { margin: 4px -10px; padding: 6px 14px; border-radius: 14px; background: #d9f5e6; color: #0c6b40; }
+.chat li.reveal { color: #4f30d6; }
+.join-info { flex: none; margin: 16px 0 0; text-align: center; font-size: 28px; font-weight: 700; color: #69658a; white-space: nowrap; }
+.join-info b { color: #4f30d6; }
+
+.reacts { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.reacts div { position: absolute; bottom: 20px; font-size: 90px; text-align: center; animation: rise 2.6s ease-out forwards; }
+.reacts small { display: block; font-size: 26px; font-weight: 800; }
+@keyframes rise { from { transform: translateY(40px); opacity: 0; } 15% { opacity: 1; } to { transform: translateY(-420px); opacity: 0; } }
+.offline { position: absolute; left: 50%; bottom: 40px; width: 420px; margin-left: -210px; padding: 18px; border-radius: 40px; text-align: center; background: #1e1b3a; color: #fff; font-size: 32px; font-weight: 800; }
+@media (prefers-reduced-motion: reduce) { .reacts div { animation-timing-function: step-end; } }

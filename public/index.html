@@ -168,6 +168,7 @@
         <li>🌐 Public room list so you can always find a game</li>
         <li>💡 Letter hints, “close guess” alerts and spoiler-free chat</li>
         <li>🎨 Colours, brush sizes, eraser, fill bucket and undo</li>
+        <li>📺 <a href="/tv">TV mode</a>: show the drawing, guesses and scores on the big screen so everyone in the room can watch</li>
         <li>📝 Custom word lists for inside jokes, classrooms and <a href="/pictionary-for-teams">team building</a></li>
       </ul>
 
@@ -255,9 +256,25 @@
     </div>
   </main>
 
+  <dialog id="tvDialog" class="tv-dialog" aria-labelledby="tvTitle">
+    <h3 id="tvTitle">📺 Show on TV</h3>
+    <p>Everyone in the room can watch the drawing, guesses and scores.</p>
+    <ol>
+      <li>In your TV's web browser, open <b id="tvUrl"></b></li>
+      <li>Type the code from the TV here</li>
+    </ol>
+    <form id="tvForm">
+      <input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="123 456" aria-label="Code shown on the TV" required />
+      <p id="tvError" class="tv-error" role="alert"></p>
+      <button class="btn primary" type="submit">Connect TV</button>
+      <button id="tvOff" class="btn secondary hidden" type="button">Disconnect TV</button>
+      <button id="tvClose" class="btn secondary" type="button">Close</button>
+    </form>
+  </dialog>
   <div id="toast" class="toast" role="status"></div>
 
   <script src="/socket.io/socket.io.js"></script>
+  <script src="board.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

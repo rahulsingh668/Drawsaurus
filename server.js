@@ -1,6 +1,6 @@
 import express from 'express';
 import { createServer } from 'http';
-import { createHash, timingSafeEqual } from 'crypto';
+import { createHash, timingSafeEqual, randomBytes, randomInt } from 'crypto';
 import { Server } from 'socket.io';
 import { WORDS } from './words.js';
 
@@ -60,8 +60,12 @@ app.get('/robots.txt', (_req, res) => res.type('text/plain').send(
 app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`
   + `  <url><loc>${SITE_URL}/</loc><lastmod>${buildDate}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>\n`
+  + `  <url><loc>${SITE_URL}/tv</loc><lastmod>${buildDate}</lastmod><changefreq>monthly</changefreq><priority>0.5</priority></url>\n`
   + PAGES.map((p) => `  <url><loc>${SITE_URL}/${p.slug}</loc><lastmod>${buildDate}</lastmod><changefreq>monthly</changefreq><priority>${p.info ? '0.3' : '0.8'}</priority></url>\n`).join('')
   + `</urlset>\n`));
+// big-screen view: pairs with a room and shows the drawing, chat and scores
+const tvHtml = readFileSync(new URL('./pages/tv.html', import.meta.url), 'utf8').replaceAll('{{SITE_URL}}', SITE_URL);
+app.get('/tv', (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(tvHtml));
 // guide / landing pages: /slug (each page declares its canonical URL)
 app.get('/:slug', (req, res, next) => {
   const md = /\.md$/.test(req.params.slug) && pageMd.get(req.params.slug.slice(0, -3));
@@ -160,6 +164,7 @@ function createRoom(isPublic, { name, password } = {}) {
     usedWords: new Set(),
     timers: [],
     lastResult: null,
+    tvToken: randomBytes(16).toString('hex'), // lets a paired TV come back after a refresh or dropped connection
   };
   rooms.set(room.code, room);
   return room;
@@ -195,6 +200,7 @@ function publicState(room, forHost = false) {
       guessed: room.guessed.includes(p.id), connected: p.connected,
     })),
     lastResult: room.lastResult,
+    tvs: tvCount(room),
   };
 }
 
@@ -204,6 +210,32 @@ function broadcast(room) {
   (hostSock ? io.to(room.code).except(hostSock) : io.to(room.code)).emit('room', publicState(room));
   if (hostSock) io.to(hostSock).emit('room', publicState(room, true));
   announceRooms();
+}
+
+// ---------- TVs ----------
+// A TV is a watch-only socket in the room's channel. It isn't a player, takes no seat, and only
+// receives what is sent to the whole room, so it never learns the word early.
+const tvCodes = new Map(); // pairing code shown on a TV -> that TV's socket
+const tvChannel = (code) => `tv:${code}`;
+const tvCount = (room) => io.sockets.adapter.rooms.get(tvChannel(room.code))?.size ?? 0;
+
+function forgetTvCode(socket) {
+  if (tvCodes.get(socket.data.tvCode) === socket) tvCodes.delete(socket.data.tvCode);
+  socket.data.tvCode = null;
+}
+function attachTv(room, tv) {
+  forgetTvCode(tv);
+  tv.data.tvRoom = room.code;
+  tv.join([room.code, tvChannel(room.code)]);
+  tv.emit('tvLinked', { token: room.tvToken, code: room.code });
+  tv.emit('redraw', room.strokes);
+  broadcast(room);
+}
+function detachTvs(room) {
+  const ch = tvChannel(room.code);
+  room.tvToken = randomBytes(16).toString('hex');
+  io.to(ch).emit('tvClosed');
+  io.in(ch).socketsLeave([room.code, ch]);
 }
 
 // ---------- public room browser (homepage) ----------
@@ -392,7 +424,7 @@ function removePlayer(room, playerId, reason = 'left') {
   const [p] = room.players.splice(idx, 1);
   clearTimeout(p.disconnectTimer);
   system(room, `${p.name} ${reason} the room`, 'leave');
-  if (!room.players.length) { clearTimers(room); rooms.delete(room.code); announceRooms(); return; }
+  if (!room.players.length) { clearTimers(room); detachTvs(room); rooms.delete(room.code); announceRooms(); return; }
   if (room.hostId === playerId) {
     room.hostId = room.players[0].id;
     system(room, `${room.players[0].name} is now the host 👑`);
@@ -417,6 +449,7 @@ io.on('connection', (socket) => {
   let player = null;
   let lastChat = 0;
   let pwTries = 0;
+  let tvTries = 0;
 
   socket.on('watchRooms', (on) => { if (on) { socket.join('browser'); socket.emit('roomList', roomList()); } else socket.leave('browser'); });
 
@@ -469,6 +502,43 @@ io.on('connection', (socket) => {
     socket.emit('redraw', room.strokes);
     if (room.state === 'choosing' && room.drawerId === player.id) socket.emit('choices', { words: room.choices });
     if (room.state === 'drawing' && room.drawerId === player.id) socket.emit('word', { word: room.word });
+  });
+
+  // TV asks for a pairing code to show on screen
+  socket.on('tvPair', (ack) => {
+    if (typeof ack !== 'function' || room) return;
+    forgetTvCode(socket);
+    let code;
+    do { code = String(randomInt(100000, 1000000)); } while (tvCodes.has(code));
+    socket.data.tvCode = code;
+    tvCodes.set(code, socket);
+    ack({ code });
+  });
+  // TV that was already paired reconnects
+  socket.on('tvResume', (data, ack) => {
+    if (typeof ack !== 'function' || room) return;
+    const target = rooms.get(String(data?.code || ''));
+    if (!target || data.token !== target.tvToken) return ack({ error: true });
+    ack({ ok: true });
+    attachTv(target, socket);
+  });
+  // a player types the TV's code on their phone
+  socket.on('linkTv', (code, ack) => {
+    if (typeof ack !== 'function') return;
+    if (!room || !player) return ack({ error: 'Join a room first.' });
+    if (tvTries >= 10) return ack({ error: 'Too many wrong codes. Refresh the page and try again.' });
+    const tv = tvCodes.get(String(code || '').replace(/\D/g, ''));
+    if (!tv) { tvTries++; return ack({ error: "That code didn't match. Check the number on your TV." }); }
+    if (tvCount(room) >= 5) return ack({ error: 'This room already has 5 TVs connected.' });
+    tvTries = 0;
+    attachTv(room, tv);
+    system(room, `${player.name} connected a TV 📺`);
+    ack({ ok: true });
+  });
+  socket.on('unlinkTvs', () => {
+    if (!isHost() || !tvCount(room)) return;
+    detachTvs(room);
+    broadcast(room);
   });
 
   const isHost = () => room && player && room.hostId === player.id;
@@ -578,6 +648,9 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    forgetTvCode(socket);
+    const watched = rooms.get(socket.data.tvRoom);
+    if (watched) broadcast(watched);
     if (!room || !player || player.socketId !== socket.id) return;
     const r = room, p = player;
     p.connected = false;

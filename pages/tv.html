@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doodle Dash on TV: Watch the Drawing on the Big Screen</title>
+  <meta name="description" content="Open this page on your TV to show a Doodle Dash game on the big screen: the live drawing, guesses and scores, so everyone in the room can watch." />
+  <link rel="canonical" href="{{SITE_URL}}/tv" />
+  <meta name="theme-color" content="#6d4aff" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/tv.css" />
+</head>
+<body>
+  <!-- a fixed 1920x1080 stage, scaled to whatever screen it lands on -->
+  <div id="stage">
+    <section id="pair" class="pair">
+      <div class="brand">Doodle<span>Dash</span></div>
+      <h1>Show your game on this screen</h1>
+      <ol>
+        <li>On your phone, join a game at <b class="host"></b></li>
+        <li>Tap <b>📺</b> in the game</li>
+        <li>Enter this code</li>
+      </ol>
+      <div id="pairCode" class="pair-code" aria-live="polite">··· ···</div>
+      <p id="pairNote" class="pair-note">Waiting for your phone…</p>
+    </section>
+
+    <main id="watch" class="watch hidden">
+      <header>
+        <div class="brand">Doodle<span>Dash</span></div>
+        <div id="round"></div>
+        <div class="word"><div id="label" class="label"></div><div id="hint" class="hint"></div></div>
+        <div id="timer" class="timer"></div>
+      </header>
+      <div class="board-wrap">
+        <canvas id="board" width="1000" height="750"></canvas>
+        <div id="reacts" class="reacts" aria-hidden="true"></div>
+        <div id="panel" class="panel hidden"></div>
+      </div>
+      <aside>
+        <ul id="players" class="players"></ul>
+        <ul id="chat" class="chat"></ul>
+        <p class="join-info">Play along: <b class="host"></b> · code <b id="code"></b></p>
+      </aside>
+    </main>
+    <div id="offline" class="offline hidden">Reconnecting…</div>
+  </div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/board.js"></script>
+  <script src="/tv.js"></script>
+</body>
+</html>

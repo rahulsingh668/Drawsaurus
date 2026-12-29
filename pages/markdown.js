@@ -70,6 +70,7 @@ Doodle Dash is a free multiplayer drawing and guessing game that runs in the bro
 - One-screen layout built for phones; share-sheet invites; haptics; screen stays awake
 - Private rooms with names and passwords; live list of public rooms on the homepage
 - Letter hints over time, private "close guess" alerts, spoiler-free chat for players who already guessed
+- TV mode: open ${SITE_URL}/tv on a TV and enter its code on a phone to show the drawing, guesses and scores on the big screen
 - 21 colours, 5 brush sizes, eraser, fill bucket, undo
 - 450+ built-in words in easy, medium (default) and hard, plus custom word lists
 - Host controls: rounds, draw time, hints, difficulty, max players, kick
