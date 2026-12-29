@@ -309,7 +309,13 @@ html, body { overscroll-behavior: none; }
   .brand, .round-pill { display: none; }
   .timer { order: -1; width: 42px; height: 42px; }
   .word-label { font-size: .62rem; letter-spacing: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .word-hint { font-size: clamp(1rem, 5.4vw, 1.4rem); letter-spacing: .22em; }
+  /* never cut the word off: guessers count the blanks. Phrases wrap between words. */
+  .word-hint { font-size: clamp(.8rem, 4.3vw, 1.4rem); letter-spacing: .12em; line-height: 1.15; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  /* blanks use the body font: its underscore is about half as wide */
+  #game.state-drawing .word-hint:not(.reveal) { font-family: var(--font-body); font-weight: 800; font-size: clamp(.75rem, 4.4vw, 1.2rem); letter-spacing: .13em; }
+  #game.state-drawing .word-hint sup { font-size: .65rem; margin-left: 1px; }
+  /* during a game the word needs the room more than the code does; the link button still shares it */
+  #game:not(.state-lobby) #roomCode { display: none; }
   .chip { padding: 8px 10px; font-size: .8rem; letter-spacing: 1px; }
   .icon-btn { width: 38px; height: 38px; font-size: 1.1rem; }
 
@@ -383,6 +389,12 @@ html, body { overscroll-behavior: none; }
   #game.state-lobby .chat-panel, #game.state-gameOver .chat-panel { flex: 0 0 150px; }
   .settings { grid-template-columns: 1fr 1fr; }
   .settings select, .settings textarea, .invite input { font-size: 16px; }
+}
+
+/* very small phones */
+@media (max-width: 340px) {
+  .topbar .icon-btn { width: 32px; }
+  #game.state-drawing .word-hint:not(.reveal) { font-size: .72rem; letter-spacing: .08em; }
 }
 
 /* =====================================================================
