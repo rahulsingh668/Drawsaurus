@@ -209,7 +209,7 @@
   }
   function leaveToLanding(msg) {
     wakeLock?.release().catch(() => {}); wakeLock = null;
-    room = null; joined = null; myWord = null; prevState = null;
+    room = null; joined = null; myWord = null; prevState = null; settingsOpen = false;
     tvDialog.close();
     history.replaceState(null, '', location.pathname);
     $('#game').classList.add('hidden');
@@ -400,17 +400,23 @@
     const enough = room.players.length >= 2;
     return `<h3>${room.isPublic ? '🌐' : '🔒'} ${esc(room.name)}</h3>
       <div class="lobby-avatars">${room.players.map((p) => `<span class="avatar" title="${esc(p.name)}" style="--c:${p.avatar.color}">${esc(p.avatar.emoji)}</span>`).join('')}</div>
-      <p>${enough ? `${room.players.length} players ready.` : 'Invite at least one friend to start.'}</p>
       <div class="invite"><input readonly value="${esc(inviteUrl())}" aria-label="Invite link" /><button class="btn secondary" data-act="copy">${navigator.share && matchMedia('(pointer: coarse)').matches ? 'Share' : 'Copy link'}</button></div>
       ${room.hasPassword ? `<p class="pw-note">🔒 Friends will need the room password${host ? '. Send it to them separately.' : ' from the host.'}</p>` : ''}
-      <button class="btn secondary tv-btn" data-act="tv">📺 ${room.tvs ? 'TV connected' : 'Show on TV'}</button>
-      ${host ? settingsHtml(s, opt) : `<p class="waiting-host">⏳ Waiting for ${esc(player(room.hostId)?.name ?? 'the host')} to start the game…</p>`}`;
+      ${!host ? `<p class="waiting-host">⏳ Waiting for ${esc(player(room.hostId)?.name ?? 'the host')} to start the game…</p>`
+        : enough ? '<button class="btn good big start-btn" data-act="start">Start the game 🚀</button>'
+          : '<p class="waiting-host" role="status">⏳ Waiting for others to join…</p>'}
+      ${host ? settingsHtml(s, opt) : ''}`;
   }
 
-  // room settings: only the host ever sees these
+  // room settings: only the host ever sees these. Collapsed by default; the lobby re-renders on
+  // every join or change, so remember whether the host opened them.
+  let settingsOpen = false;
+  card.addEventListener('toggle', (e) => { if (e.target.matches('.room-settings')) settingsOpen = e.target.open; }, true);
   function settingsHtml(s, opt) {
-    const enough = room.players.length >= 2;
-    return `<form class="settings" id="settingsForm">
+    const summary = `${s.rounds} round${s.rounds === 1 ? '' : 's'} · ${s.drawTime}s · ${s.difficulty[0].toUpperCase() + s.difficulty.slice(1)}`;
+    return `<details class="room-settings" ${settingsOpen ? 'open' : ''}>
+      <summary>⚙️ Room settings <small>${summary}</small></summary>
+      <form class="settings" id="settingsForm">
         <label class="full">Room name<input name="roomName" maxlength="30" value="${esc(room.name)}" /></label>
         ${!room.isPublic ? `<label class="full">New password<input name="password" type="password" maxlength="40" placeholder="Leave empty to keep the current one" autocomplete="new-password" /></label>` : ''}
         <label>Rounds<select name="rounds">${opt([1, 2, 3, 4, 5, 6, 8, 10], s.rounds)}</select></label>
@@ -422,7 +428,8 @@
         <label class="full">Custom words (comma separated)<textarea name="customWords" placeholder="inside joke, office dog, grandma's lasagna">${esc(s.customWords.join(', '))}</textarea></label>
         <label class="full check"><input type="checkbox" name="customOnly" ${s.customOnly ? 'checked' : ''} /> Use only custom words</label>
       </form>
-      <button class="btn good big" data-act="start" ${enough ? '' : 'disabled'}>${enough ? 'Start game 🚀' : 'Waiting for players…'}</button>`;
+      <button class="btn secondary tv-btn" data-act="tv">📺 ${room.tvs ? 'TV connected' : 'Show on TV'}</button>
+    </details>`;
   }
 
   function gameOverHtml() {
