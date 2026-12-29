@@ -420,11 +420,20 @@ function handleGuess(room, player, text) {
   io.to(room.code).emit('chat', { kind: 'msg', id: player.id, name: player.name, color: player.avatar.color, text });
 }
 
+// Cuts a seat's current socket off from the room at once; the socket stays connected and can join again.
+function unseatSocket(room, p) {
+  const s = io.sockets.sockets.get(p.socketId);
+  p.socketId = null;
+  s?.leave(room.code);
+  s?.data.forgetSeat(p);
+}
+
 function removePlayer(room, playerId, reason = 'left') {
   const idx = room.players.findIndex((p) => p.id === playerId);
   if (idx < 0) return;
   const [p] = room.players.splice(idx, 1);
   clearTimeout(p.disconnectTimer);
+  unseatSocket(room, p);
   system(room, `${p.name} ${reason} the room`, 'leave');
   if (!room.players.length) { clearTimers(room); detachTvs(room); rooms.delete(room.code); announceRooms(); return; }
   if (room.hostId === playerId) {
@@ -452,6 +461,9 @@ io.on('connection', (socket) => {
   let lastChat = 0;
   let pwTries = 0;
   let tvTries = 0;
+  // every handler below trusts room/player, so they must be cleared when this socket loses its seat
+  // (unless it has since taken another one)
+  socket.data.forgetSeat = (p) => { if (player === p) { room = null; player = null; } };
 
   socket.on('watchRooms', (on) => { if (on) { socket.join('browser'); socket.emit('roomList', roomList()); } else socket.leave('browser'); });
 
@@ -482,6 +494,7 @@ io.on('connection', (socket) => {
     if (existing) {
       // reconnecting into the same seat
       clearTimeout(existing.disconnectTimer);
+      if (existing.socketId !== socket.id) unseatSocket(target, existing);
       existing.socketId = socket.id;
       existing.connected = true;
       player = existing;
@@ -637,16 +650,12 @@ io.on('connection', (socket) => {
     const target = getPlayer(room, id);
     if (!target) return;
     toPlayer(target, 'kicked');
-    const s = io.sockets.sockets.get(target.socketId);
-    s?.leave(room.code);
     removePlayer(room, id, 'was kicked from');
   });
 
   socket.on('leave', () => {
     if (!room || !player) return;
-    socket.leave(room.code);
     removePlayer(room, player.id);
-    room = null; player = null;
   });
 
   socket.on('disconnect', () => {
