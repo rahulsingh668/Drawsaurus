@@ -20,12 +20,18 @@ const PAGES = [...GUIDE_PAGES, ...INFO_PAGES];
 // Set SITE_URL to your real domain when you deploy, e.g. SITE_URL=https://doodledash.app
 const SITE_URL = (process.env.SITE_URL || (process.env.NODE_ENV === 'production' ? 'https://doodledash.online' : `http://localhost:${process.env.PORT || 3000}`)).replace(/\/$/, '');
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
-const indexHtml = readFileSync(new URL('./public/index.html', import.meta.url), 'utf8')
+// The host caches static files in browsers for a week, so each script/stylesheet URL carries a hash of its
+// contents (/app.js?v=1a2b3c4d): a changed file is a new URL and players get it on their next visit.
+const withAssetHashes = (html) => html.replace(/(src|href)="\/?([\w-]+\.(?:js|css))"/g, (_, attr, file) => {
+  const hash = createHash('sha256').update(readFileSync(new URL(`./public/${file}`, import.meta.url))).digest('hex').slice(0, 8);
+  return `${attr}="/${file}?v=${hash}"`;
+});
+const indexHtml = withAssetHashes(readFileSync(new URL('./public/index.html', import.meta.url), 'utf8')
   .replaceAll('{{SITE_URL}}', SITE_URL)
   .replaceAll('{{VERSION}}', version)
   // shared footer (guide links, credit, version) so every page links to every guide
-  .replace(/<footer class="site-footer">[\s\S]*?<\/footer>/, footer(PAGES, version));
-const pageHtml = new Map(PAGES.map((p) => [p.slug, renderPage(p, { SITE_URL, version, pages: PAGES })]));
+  .replace(/<footer class="site-footer">[\s\S]*?<\/footer>/, footer(PAGES, version)));
+const pageHtml = new Map(PAGES.map((p) => [p.slug, withAssetHashes(renderPage(p, { SITE_URL, version, pages: PAGES }))]));
 // Markdown twins for AI agents: /slug.md, or Accept: text/markdown on the HTML URL
 const pageMd = new Map(PAGES.map((p) => [p.slug, pageMarkdown(p, SITE_URL)]));
 const indexMd = homeMarkdown(SITE_URL, PAGES);
@@ -64,7 +70,7 @@ app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(
   + PAGES.map((p) => `  <url><loc>${SITE_URL}/${p.slug}</loc><lastmod>${buildDate}</lastmod><changefreq>monthly</changefreq><priority>${p.info ? '0.3' : '0.8'}</priority></url>\n`).join('')
   + `</urlset>\n`));
 // big-screen view: pairs with a room and shows the drawing, chat and scores
-const tvHtml = readFileSync(new URL('./pages/tv.html', import.meta.url), 'utf8').replaceAll('{{SITE_URL}}', SITE_URL);
+const tvHtml = withAssetHashes(readFileSync(new URL('./pages/tv.html', import.meta.url), 'utf8').replaceAll('{{SITE_URL}}', SITE_URL));
 app.get('/tv', (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(tvHtml));
 // guide / landing pages: /slug (each page declares its canonical URL)
 app.get('/:slug', (req, res, next) => {
@@ -77,9 +83,10 @@ app.get('/:slug', (req, res, next) => {
   res.set('Cache-Control', 'public, max-age=300').type('html').send(html);
 });
 app.use(express.static('public', { index: false }));
-app.use((req, res) => res.status(404).type('html').send(
+const notFoundHtml = withAssetHashes(
   `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found | Doodle Dash</title><meta name="robots" content="noindex"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/pages.css"></head>`
-  + `<body class="content-page"><main class="page" style="text-align:center;padding-top:60px"><h1>Page not found 🖍️</h1><p class="lead">That page doesn’t exist, but the game does!</p><p><a class="btn primary big" href="/">▶ Play Doodle Dash</a></p></main></body></html>`));
+  + `<body class="content-page"><main class="page" style="text-align:center;padding-top:60px"><h1>Page not found 🖍️</h1><p class="lead">That page doesn’t exist, but the game does!</p><p><a class="btn primary big" href="/">▶ Play Doodle Dash</a></p></main></body></html>`);
+app.use((_req, res) => res.status(404).type('html').send(notFoundHtml));
 const http = createServer(app);
 const io = new Server(http, { maxHttpBufferSize: 1e6 });
 
