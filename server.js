@@ -169,7 +169,8 @@ function createRoom(isPublic, { name, password } = {}) {
     turnStartedAt: 0,
     guessed: [],
     turnPoints: {},
-    usedWords: new Set(),
+    gameWords: new Set(), // drawn in the current game: never offered again until the next one
+    pastWords: new Set(), // drawn in this room in any game, oldest first
     timers: [],
     lastResult: null,
     tvToken: randomBytes(16).toString('hex'), // lets a paired TV come back after a refresh or dropped connection
@@ -267,31 +268,45 @@ function announceRooms() {
 function system(room, text, kind = 'system') { io.to(room.code).emit('chat', { kind, text }); }
 function toPlayer(p, ev, data) { if (p?.socketId) io.to(p.socketId).emit(ev, data); }
 
+// "Hot-Dog" and "hot dog" count as the same word (scripts normalize() can't read fall back to the text itself)
+const wordKey = (w) => normalize(w) || String(w).toLowerCase();
+
+// Words still allowed in this game: never-drawn ones first (shuffled), then ones from this room's earlier
+// games, longest ago first. Words already drawn in this game are left out.
+function freshWords(room, words) {
+  const byKey = new Map(words.map((w) => [wordKey(w), w]));
+  const keys = [...byKey.keys()].filter((k) => !room.gameWords.has(k));
+  const old = [...room.pastWords].filter((k) => byKey.has(k) && !room.gameWords.has(k));
+  return [...shuffle(keys.filter((k) => !room.pastWords.has(k))), ...old].map((k) => byKey.get(k));
+}
+
 function pickChoices(room) {
   const { difficulty, customWords, customOnly, wordCount } = room.settings;
-  let pool = [];
-  if (!customOnly || customWords.length < wordCount) {
-    if (difficulty === 'mixed') pool = [...WORDS.easy, ...WORDS.medium, ...WORDS.hard];
-    else pool = [...WORDS[difficulty]];
-  }
-  pool = [...new Set([...pool, ...customWords])].filter((w) => !room.usedWords.has(w));
-  if (pool.length < wordCount) { room.usedWords.clear(); return pickChoices(room); }
-  if (difficulty === 'mixed' && !customOnly) {
+  const builtIn = difficulty === 'mixed' ? [...WORDS.easy, ...WORDS.medium, ...WORDS.hard] : WORDS[difficulty];
+  const onlyCustom = customOnly && customWords.length >= wordCount;
+  let picks = [];
+  if (difficulty === 'mixed' && !onlyCustom) {
     // one from each tier when possible, for a real choice
-    const tiers = ['easy', 'medium', 'hard'].map((t) => shuffle(WORDS[t].filter((w) => !room.usedWords.has(w))));
-    const picks = tiers.map((t) => t[0]).filter(Boolean);
-    const custom = shuffle(customWords.filter((w) => !room.usedWords.has(w)));
-    if (custom.length) picks[rand(picks.length)] = custom[0];
-    return picks.slice(0, wordCount);
+    picks = ['easy', 'medium', 'hard'].map((t) => freshWords(room, WORDS[t])[0]).filter(Boolean);
+    const custom = freshWords(room, customWords);
+    if (custom.length && picks.length) picks[rand(picks.length)] = custom[0];
+    picks = freshWords(room, picks).slice(0, wordCount);
+  } else {
+    // a short custom-only list offers fewer choices near its end rather than repeating a word
+    picks = freshWords(room, onlyCustom ? customWords : [...builtIn, ...customWords]).slice(0, wordCount);
   }
-  return shuffle(pool).slice(0, wordCount);
+  // list used up mid-game: carry on with other words instead of repeating
+  if (!picks.length) picks = freshWords(room, builtIn).slice(0, wordCount);
+  if (!picks.length) picks = freshWords(room, Object.values(WORDS).flat()).slice(0, wordCount);
+  if (!picks.length) { room.gameWords.clear(); return pickChoices(room); }
+  return picks;
 }
 
 // ---------- game flow ----------
 function startGame(room) {
   room.players.forEach((p) => (p.score = 0));
   room.round = 0;
-  room.usedWords.clear();
+  room.gameWords.clear();
   room.lastResult = null;
   nextRound(room);
 }
@@ -340,7 +355,10 @@ function chooseWord(room, idx) {
   if (room.state !== 'choosing') return;
   clearTimers(room);
   room.word = room.choices[clamp(idx | 0, 0, room.choices.length - 1)];
-  room.usedWords.add(room.word);
+  const key = wordKey(room.word);
+  room.gameWords.add(key);
+  room.pastWords.delete(key); // re-add at the end so the set stays oldest first
+  room.pastWords.add(key);
   room.state = 'drawing';
   room.turnStartedAt = Date.now();
   const t = room.settings.drawTime;

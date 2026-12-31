@@ -32,6 +32,7 @@ Every push to `main` is installed (`npm install`) and the server restarts with `
 - Drawing: 21 colours + custom colour, 5 brush sizes, eraser, flood fill, undo, clear, smoothed strokes
 - Late joiners see the current drawing; refresh, brief disconnects or reopening the game in a new tab keep your seat for 20s
 - No word picked within 15s, or the artist is disconnected: the turn passes to the next player
+- No repeated words: a word drawn once isn't offered again in that game, and rematches in the same room prefer unused words
 - Custom word lists, difficulty, rounds, draw time, hint count and max players
 - UX: timer ring, live rank deltas, confetti, emoji reactions, WebAudio sound effects (M to mute),
   keyboard shortcuts (B/E/F, [ ], Ctrl/⌘+Z), type-anywhere-to-guess, mobile layout, reduced-motion support
