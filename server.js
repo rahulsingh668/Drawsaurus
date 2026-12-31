@@ -8,6 +8,7 @@ const PORT = process.env.PORT || 3000;
 const CHOOSE_TIME = 15;      // seconds to pick a word
 const REVEAL_TIME = 5;       // seconds the answer is shown between turns
 const RECONNECT_GRACE = 20;  // seconds a disconnected player keeps their seat
+const PROBE_TIME = 1500;     // ms an old connection has to prove it's alive before its seat is handed over
 
 import { readFileSync } from 'fs';
 import { PAGES as GUIDE_PAGES } from './pages/content.js';
@@ -306,10 +307,13 @@ function nextRound(room) {
 function nextTurn(room) {
   clearTimers(room);
   if (room.players.length < 2) return backToLobby(room, 'Not enough players — waiting for more to join.');
-  // drop players who left
+  // everyone dropped at once (e.g. a network blip): hold the game until someone is back or the seats expire
+  if (!room.players.some((p) => p.connected)) return later(room, 1, () => nextTurn(room));
+  // drop players who left; disconnected ones are passed over but can still draw this round if they return
   room.order = room.order.filter((id) => getPlayer(room, id));
-  if (!room.order.length) return nextRound(room);
-  const drawerId = room.order.shift();
+  const next = room.order.findIndex((id) => getPlayer(room, id).connected);
+  if (next < 0) return nextRound(room);
+  const [drawerId] = room.order.splice(next, 1);
   room.drawerId = drawerId;
   room.word = null;
   room.revealed = new Set();
@@ -322,7 +326,14 @@ function nextTurn(room) {
   io.to(room.code).emit('redraw', []);
   broadcast(room);
   toPlayer(getPlayer(room, drawerId), 'choices', { words: room.choices });
-  later(room, CHOOSE_TIME, () => chooseWord(room, rand(room.choices.length)));
+  later(room, CHOOSE_TIME, () => skipTurn(room, "didn't pick a word in time"));
+}
+
+// The drawer never picked a word: nobody scores and the next player is up straight away.
+function skipTurn(room, why) {
+  if (room.state !== 'choosing') return;
+  system(room, `${getPlayer(room, room.drawerId)?.name ?? 'The artist'} ${why}. Turn skipped!`);
+  nextTurn(room);
 }
 
 function chooseWord(room, idx) {
@@ -474,14 +485,17 @@ io.on('connection', (socket) => {
 
   socket.on('watchRooms', (on) => { if (on) { socket.join('browser'); socket.emit('roomList', roomList()); } else socket.leave('browser'); });
 
-  socket.on('join', (data, ack) => {
+  socket.on('join', async (data, ack) => {
     if (typeof ack !== 'function') return;
-    const secret = String(data?.pid || '').slice(0, 40) || randomUUID();
+    let secret = String(data?.pid || '').slice(0, 40) || randomUUID();
+    // the seat this browser last held, possibly from a tab that has since been closed
+    const prev = String(data?.prev || '').slice(0, 40);
+    const oldSeat = (r) => getPlayerBySecret(r, secret) || (prev && getPlayerBySecret(r, prev)) || null;
     let target = null;
     if (data?.mode === 'code') {
       target = rooms.get(String(data.code || '').toUpperCase().trim());
       if (!target) return ack({ error: 'Room not found — it may have ended. Check the code and try again.' });
-      if (target.passwordHash && !getPlayerBySecret(target, secret)) {
+      if (target.passwordHash && !oldSeat(target)) {
         if (!data.password) return ack({ needPassword: true, name: target.name });
         if (++pwTries > 10) return ack({ error: 'Too many wrong passwords. Wait a bit and try again.' });
         if (!passwordOk(target, data.password)) return ack({ needPassword: true, wrong: true, name: target.name });
@@ -492,16 +506,26 @@ io.on('connection', (socket) => {
       if (!isPublic && pw.length < 3) return ack({ error: 'Private rooms need a password of at least 3 characters.' });
       target = createRoom(isPublic, { name: data.roomName || `${sanitizeName(data?.name)}'s room`, password: pw.slice(0, 40) });
     } else {
-      target = [...rooms.values()]
+      target = [...rooms.values()].find((r) => r.isPublic && oldSeat(r)?.connected === false) || [...rooms.values()]
         .filter((r) => r.isPublic && r.players.length < r.settings.maxPlayers)
         .sort((a, b) => b.players.length - a.players.length)[0] || createRoom(true);
     }
 
+    if (prev && !getPlayerBySecret(target, secret)) {
+      // Same browser, new tab: take the old seat back instead of adding a second player. If the old tab still
+      // looks connected, check that it really is, so two open windows can still be two players.
+      const seat = getPlayerBySecret(target, prev);
+      const oldSock = seat?.connected && seat.socketId !== socket.id ? io.sockets.sockets.get(seat.socketId) : null;
+      const alive = oldSock ? await oldSock.timeout(PROBE_TIME).emitWithAck('stillHere').then(() => true, () => false) : false;
+      if (!socket.connected) return;
+      if (rooms.get(target.code) !== target) return ack({ error: 'Room not found — it may have ended. Check the code and try again.' });
+      if (!alive && getPlayerBySecret(target, prev)) secret = prev;
+    }
     const existing = getPlayerBySecret(target, secret);
     if (existing) {
       // reconnecting into the same seat
       clearTimeout(existing.disconnectTimer);
-      if (existing.socketId !== socket.id) unseatSocket(target, existing);
+      if (existing.socketId !== socket.id) { toPlayer(existing, 'replaced'); unseatSocket(target, existing); }
       existing.socketId = socket.id;
       existing.connected = true;
       player = existing;
@@ -519,7 +543,7 @@ io.on('connection', (socket) => {
     room = target;
     socket.leave('browser');
     socket.join(room.code);
-    ack({ ok: true, code: room.code, you: player.id });
+    ack({ ok: true, code: room.code, you: player.id, pid: secret });
     broadcast(room);
     socket.emit('redraw', room.strokes);
     if (room.state === 'choosing' && room.drawerId === player.id) socket.emit('choices', { words: room.choices });
@@ -675,7 +699,7 @@ io.on('connection', (socket) => {
     broadcast(r);
     p.disconnectTimer = setTimeout(() => removePlayer(r, p.id), RECONNECT_GRACE * 1000);
     // don't stall the game waiting on an absent drawer
-    if (r.drawerId === p.id && r.state === 'choosing') chooseWord(r, 0);
+    if (r.drawerId === p.id && r.state === 'choosing') { r.order.push(p.id); skipTurn(r, 'lost connection'); }
   });
 });
 

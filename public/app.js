@@ -90,7 +90,7 @@
   function join(mode, extra = {}) {
     const name = nameInput.value.trim();
     store.set('name', name);
-    const req = { mode, pid, name, avatar, ...extra };
+    const req = { mode, pid, prev: store.get('seat', ''), name, avatar, ...extra };
     errEl.textContent = '';
     socket.emit('join', req, (res) => {
       if (res?.needPassword) {
@@ -106,8 +106,12 @@
       }
       if (res?.error) { errEl.textContent = res.error; return; }
       me = res.you;
+      // the server may have given us back the seat of a closed tab; remember it for the next time too
+      pid = res.pid;
+      sessionStorage.setItem('dd:pid', pid);
+      store.set('seat', pid);
       // after the first join, reconnects go straight back into the same seat
-      joined = { ...req, mode: 'code', code: res.code };
+      joined = { ...req, pid, prev: '', mode: 'code', code: res.code };
       history.replaceState(null, '', '#' + res.code);
       $('#pwForm').classList.add('hidden');
       $('#joinPwInput').value = '';
@@ -223,6 +227,8 @@
     if (room && room.state !== 'lobby' && !confirm('Leave this game?')) return;
     socket.emit('leave'); leaveToLanding();
   });
+  socket.on('stillHere', (ack) => ack());
+  socket.on('replaced', () => leaveToLanding('You joined this game from another tab.'));
   socket.on('kicked', () => leaveToLanding('You were removed from the room by the host.'));
 
   $('#copyLinkBtn').addEventListener('click', () => copyInvite());
@@ -253,7 +259,7 @@
   });
 
   function onPhaseChange(prev) {
-    if (room.state === 'choosing') { myWord = null; }
+    if (room.state === 'choosing') { myWord = null; choiceWords = null; }
     if (room.state === 'drawing' && prevState !== 'drawing') {
       if (room.drawerId === me) { sfx.turn(); buzz([60, 40, 60]); toast('Your turn — draw! ✏️'); }
       else { sfx.pop(); if (matchMedia('(min-width: 861px)').matches) $('#chatInput').focus(); }
@@ -363,7 +369,7 @@
     } else if (s === 'choosing') {
       if (room.drawerId === me && choiceWords) {
         key += '|' + choiceWords.join();
-        html = `<h3>Pick a word to draw</h3><p>Choose quickly — one gets picked for you when the timer runs out.</p>
+        html = `<h3>Pick a word to draw</h3><p>Choose quickly — if the timer runs out, your turn is skipped.</p>
           <div class="choices">${choiceWords.map((w, i) => `<button class="choice" data-choice="${i}">${esc(w)}<small>${w.length} letters</small></button>`).join('')}</div>`;
       } else {
         html = `<div class="avatar xl" style="--c:${drawer?.avatar.color};margin:0 auto 10px">${esc(drawer?.avatar.emoji ?? '?')}</div>

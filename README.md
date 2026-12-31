@@ -30,7 +30,8 @@ Every push to `main` is installed (`npm install`) and the server restarts with `
 - Scoring rewards fast guesses plus an order bonus; the artist scores by how many people got it
 - Progressive letter hints, private "close guess!" feedback, and private chat for players who already guessed (no spoilers)
 - Drawing: 21 colours + custom colour, 5 brush sizes, eraser, flood fill, undo, clear, smoothed strokes
-- Late joiners see the current drawing; refresh or brief disconnects keep your seat for 20s
+- Late joiners see the current drawing; refresh, brief disconnects or reopening the game in a new tab keep your seat for 20s
+- No word picked within 15s, or the artist is disconnected: the turn passes to the next player
 - Custom word lists, difficulty, rounds, draw time, hint count and max players
 - UX: timer ring, live rank deltas, confetti, emoji reactions, WebAudio sound effects (M to mute),
   keyboard shortcuts (B/E/F, [ ], Ctrl/⌘+Z), type-anywhere-to-guess, mobile layout, reduced-motion support
